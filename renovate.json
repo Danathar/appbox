@@ -2,5 +2,20 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Label routine updates hive-review. That label is what lets the hive merge the update once its required checks are green: at this repository's autonomy level the hive writes to a pull request it did not open only when the PR carries the label. Major updates match no labelling rule, so they get no label and wait for a person to look. Any rule that turns automerge off for a package must come after this one and set labels to an empty list, because a later rule's labels replace an earlier one's.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "labels": [
+        "hive-review"
+      ]
+    }
   ]
 }
