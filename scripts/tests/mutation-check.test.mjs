@@ -401,6 +401,35 @@ test('partialReport turns event-recorder files into a report survivors can read'
     }
 });
 
+test('partialReport reads the event files in name order and records only the tested mutants', () => {
+    const dir = layout({ 'scripts/a.mjs': 'function f(x) {\n    return x > 0;\n}\n' });
+    try {
+        const events = join(dir, 'events');
+        mkdirSync(events);
+        // Written in a scrambled order, so that neither a directory that lists
+        // oldest first nor one that lists newest first happens to give name order.
+        for (let i = 0; i < 20; i++) {
+            const n = (i * 7) % 20;
+            writeFileSync(
+                join(events, `${String(n).padStart(5, '0')}-onMutantTested.json`),
+                JSON.stringify(event(dir, 'Survived', at(2, 12, 2, 17), { id: String(n), replacement: `x > ${n}` })),
+            );
+        }
+        const { report: r, tested } = partialReport(events, dir);
+        assert.equal(tested, 20);
+        assert.deepEqual(
+            r.files['scripts/a.mjs'].mutants.map((m) => m.id),
+            Array.from({ length: 20 }, (_, n) => String(n)),
+        );
+        assert.deepEqual(
+            survivors(r, dir).map((s) => s.replacement),
+            Array.from({ length: 20 }, (_, n) => `x > ${n}`),
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('partialReport of a missing or empty event directory is empty', () => {
     const dir = layout({ 'x.txt': '' });
     try {
@@ -957,6 +986,20 @@ test('a stale report from an earlier run is removed, and no report means no surv
         assert.equal(r.status, 0, r.stdout + r.stderr);
         assert.equal(existsSync(join(dir, 'reports/mutation/scripts-tool.json')), false);
         assert.match(r.stdout, /No new surviving mutants/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('the event directory a cut-off run left behind is removed before the next run starts', () => {
+    const dir = strykerRepo();
+    try {
+        const events = join(dir, 'reports/mutation/scripts-tool-events');
+        mkdirSync(events, { recursive: true });
+        writeFileSync(join(events, '00002-onMutantTested.json'), '{}');
+        const r = strykerRun(dir, 'none');
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        assert.equal(existsSync(events), false);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
