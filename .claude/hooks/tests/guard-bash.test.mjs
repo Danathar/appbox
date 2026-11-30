@@ -549,6 +549,7 @@ const blocked = [
     ['for HOME in planted; do git diff HEAD~1 HEAD; done', /HOME, XDG_CONFIG_HOME or PATH/],
     ['select PATH in planted; do git log -1; done', /HOME, XDG_CONFIG_HOME or PATH/],
     ['getopts x HOME; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['getopts -- x HOME; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
     ['let HOME=1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
     ['let i=1,HOME=2; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
     ['(( PATH = 1 )); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],

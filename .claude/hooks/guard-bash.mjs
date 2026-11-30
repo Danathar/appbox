@@ -1422,7 +1422,10 @@ function checkSegment(words, state) {
     // `for ((i = 0; ...))` names no variable here: the reader splits the
     // arithmetic off, so a loop with no word after it is left alone.
     if (cmd === 'for' || cmd === 'select' || cmd === 'getopts') {
-        const name = cmd === 'getopts' ? args[1] : args[0];
+        // getopts takes `--` before its operands (`getopts -- ab PATH`), so the
+        // variable name is the second operand after any leading `--`.
+        const operands = cmd === 'getopts' && args[0] === '--' ? args.slice(1) : args;
+        const name = cmd === 'getopts' ? operands[1] : operands[0];
         const r = name === undefined ? null : assignedNameRefusal(cmd, name);
         if (r) return r;
     }
