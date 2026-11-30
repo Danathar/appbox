@@ -130,6 +130,7 @@ jobs:
           mkdir -p coverage
           node --test --experimental-test-coverage \
             --test-coverage-include='.claude/hooks/guard-bash.mjs' \
+            --test-coverage-include='.claude/hooks/shell-reader.mjs' \
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \
             "${files[@]}"
