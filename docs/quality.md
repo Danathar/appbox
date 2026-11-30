@@ -100,8 +100,10 @@ request (#117, #154). `scripts/mutation-check.mjs` does that audit for the chang
 - **Time budget:** `--budget-minutes <n>` ends the whole run after n minutes, so a large change cannot run
   into a CI job timeout, which would end the job as `cancelled` and block the merge even for an advisory job.
   At the budget the Stryker run in progress is killed with its test processes, the remaining groups are
-  skipped, and the output says the results are incomplete; survivors found in the groups that finished are
-  still reported. Without the option there is no limit.
+  skipped, and the output says the results are incomplete; survivors found in the groups that finished, and
+  among the mutants the cut-off group finished, are still reported. Stryker writes its JSON report only at the
+  end, so the cut-off group's finished mutants come from the files its built-in `event-recorder` reporter
+  writes as each mutant finishes (`reports/mutation/<group>-events/`). Without the option there is no limit.
 - **What to do with a survivor:** add a test that fails on it. If it is equivalent (behaves the same) or
   harmless over-refusal (the guard refuses more, never less), add the printed entry to
   `.mutation-survivors.json` with a real reason. Entries match on file, mutator, original and replacement
