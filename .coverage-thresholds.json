@@ -21,12 +21,12 @@
     ".claude/hooks/guard-bash.mjs": {
       "file": ".claude/hooks/guard-bash.mjs",
       "ceiling": { "missing_lines": 32 },
-      "measured": { "missing_lines": 32, "total_lines": 1273, "commit": "d003521", "node": "v26.13.1", "run": 43883715091 }
+      "measured": { "missing_lines": 32, "total_lines": 1594, "commit": "a124e40", "node": "v26.12.0", "run": 46815849108 }
     },
     ".claude/hooks/shell-reader.mjs": {
       "file": ".claude/hooks/shell-reader.mjs",
-      "ceiling": { "missing_lines": 92 },
-      "measured": { "missing_lines": 92, "total_lines": 1371, "commit": "6f77f48", "node": "v26.12.0" }
+      "ceiling": { "missing_lines": 15 },
+      "measured": { "missing_lines": 15, "total_lines": 1371, "commit": "a124e40", "node": "v26.12.0", "run": 46815849108 }
     }
   }
 }
