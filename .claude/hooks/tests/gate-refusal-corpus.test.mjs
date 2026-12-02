@@ -32,7 +32,6 @@ const KNOWN_GAPS = new Set([
     'stdin-redirect',
     'brace-expansion',
     'tilde-operand',
-    'name-continuation-script-string',
 ]);
 
 // The command prefix each wildcard Bash(...) allow rule covers. The fleet
