@@ -70,6 +70,7 @@ const allowed = [
     'cd ./tests && git log -1',
     'cd "$CLAUDE_PROJECT_DIR" && git log -1',
     'cd nosuchdir && git log -1',
+    "cd tests && sh -c 'git log -1'",
     // arithmetic text that is data: quoted, escaped or ANSI-C quoted
     "echo '(( PATH = 1 ))'; git log -1",
     'echo "(( PATH = 1 ))"; git log -1',
@@ -588,6 +589,13 @@ const blocked = [
     ['cd /tmp && bats tests/unit', /directory change/],
     ['cd /tmp && node --test .claude/hooks/tests/', /directory change/],
     ["bash -c 'cd /tmp && git diff -- x .env'", /directory change/],
+    // git handed to a shell or eval after a directory change that leaves the checkout
+    ["cd /tmp && sh -c 'git log -1'", /directory change/],
+    ["cd /tmp && bash -c 'git log -1'", /directory change/],
+    ["pushd /tmp; sh -c 'git log -1'", /directory change/],
+    ["(cd /tmp; sh -c 'git log -1')", /directory change/],
+    ['cd /tmp && eval git log -1', /directory change/],
+    ["cd /tmp && eval 'git log -1'", /directory change/],
     ['CDPATH=/tmp; cd tests && git log -1', /directory change/],
     ['cd /nosuchdir-appbox && git log -1', /directory change/],
     // a name the reader cannot spell is refused as that, before git is reached
