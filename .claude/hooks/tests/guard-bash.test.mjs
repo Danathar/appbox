@@ -101,6 +101,10 @@ const allowed = [
     'cosign public-key --key cosign.key',
     'gh secret set SIGNING_SECRET -R Danathar/appbox < cosign.key',
     'cp cosign.key /var/tmp/backup/cosign.key',
+    // a reader behind an unknown program is fine when it names no secret
+    'setarch x86_64 cat README.md',
+    "script -qc 'head -5 hosts/aurora-think.env' /dev/null",
+    'prlimit --nofile=64 sort docs/install.md',
     // the one allowed run of the update script
     'host/appbox-update --show-config',
     './host/appbox-update --show-config',
@@ -421,6 +425,15 @@ const blocked = [
     ['cat ~/.docker/config.json', /secret/],
     ['timeout 5 cat .env', /secret/],
     ["bash -c 'cat cosign.key'", /secret/],
+    // behind a program the hook does not know, a reader is checked as it would be alone
+    ['setarch x86_64 cat .env', /secret/],
+    ['prlimit --nofile=64 head -5 cosign.key', /secret/],
+    ['strace -o /dev/null cat .env', /secret/],
+    ["script -qc 'cat .env' /dev/null", /secret/],
+    ['script -qc "base64 cosign.key" /dev/null', /secret/],
+    ['setarch x86_64 sed -n p ~/.config/gh/hosts.yml', /secret/],
+    ['prlimit cat ~/.docker/config.json', /secret/],
+    ['setarch x86_64 cat < .env', /secret/],
     // the option spellings of GIT_DIR / GIT_WORK_TREE: a named bare repository
     // gets past safe.bareRepository=explicit, so its textconv program would run
     ['git --git-dir=evil log -p -1', /--git-dir/],

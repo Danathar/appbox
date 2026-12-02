@@ -1070,7 +1070,10 @@ function checkFedRemover(cmd, words) {
 // Command names the shell builds, and programs this hook does not know
 // ---------------------------------------------------------------------------
 
-const CHECKED_NAMES = new Set([...LOOKTHROUGH, 'find', 'watch', 'flock', ...WRAPPERS]);
+// READERS is here so a secret read behind such a program is checked too:
+// `setarch x86_64 cat .env` and `script -qc 'cat .env' /dev/null` print the file
+// just as `cat .env` does. A reader word that names no secret is still allowed.
+const CHECKED_NAMES = new Set([...LOOKTHROUGH, 'find', 'watch', 'flock', ...WRAPPERS, ...READERS]);
 const { builtCommandName, namesCheckedCommand } = commandNameReader(CHECKED_NAMES);
 
 // Programs that take file names only to read, list, copy or inspect them and
@@ -1092,7 +1095,7 @@ const FILE_OPERAND_PROGRAMS = new Set([
  * checked command is checked from there to the end of the segment, and each
  * command string a word carries is checked as a command line of its own.
  */
-function checkUnlistedProgram(w, inlineEnv, state) {
+function checkUnlistedProgram(w, inlineEnv, state, stdinFrom) {
     const cmd = basename(w[0]);
     if (ARGUMENT_ONLY_PROGRAMS.has(w[0])) return null;
     // A machine script named behind this program is read as the command it runs
@@ -1113,7 +1116,8 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
             let start = n;
             while (start > 1 && isAssignment(w[start - 1])) start--;
-            refusal = checkSegment([...env, ...w.slice(start)], Object.create(state));
+            // The program's stdin is the inner command's stdin (`setarch x86_64 cat < .env`).
+            refusal = checkSegment(Object.assign([...env, ...w.slice(start)], { stdinFrom }), Object.create(state));
         }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
@@ -1508,7 +1512,7 @@ function checkSegment(words, state) {
         return at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
     }
     if (READERS.has(cmd)) return null;
-    return checkUnlistedProgram(w, inlineEnv, state);
+    return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
 }
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
