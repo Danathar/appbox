@@ -1507,6 +1507,12 @@ function checkSegment(words, state) {
     if (REMOVERS.has(cmd)) return checkRemover(cmd, args);
     if (cmd === 'find') return checkFindExec(args, state);
     if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
+        // systemd-run can replace the settings environment the hook relies on,
+        // even when it leaves the command itself unchanged.
+        if (cmd === 'systemd-run' && args.some((a, i) =>
+            (a === '--setenv' && /^HOME=/.test(args[i + 1] ?? '')) || /^--setenv=HOME=/.test(a))) {
+            return block('Blocked: `systemd-run --setenv HOME=...` removes the settings environment that keeps git inside the checked checkout. Run git directly from the project.');
+        }
         // Look through to the command they run, wherever it starts.
         const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
         return at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
@@ -1521,6 +1527,16 @@ export function checkCommand(command, outer = {}) {
     // Whether this command line looks up the pids of Signal or Claude in a substitution (see wordHasAppPids).
     const state = Object.create(outer);
     state.appLookup = subs.some((sub) => APP_PID_LOOKUP.test(sub));
+    const projectRoot = checkoutRoot();
+    let sessionCwd = process.cwd();
+    try {
+        sessionCwd = realpathSync(sessionCwd);
+    } catch {
+        // A missing current directory is not a valid shell session.
+    }
+    if (sessionCwd !== projectRoot && !sessionCwd.startsWith(`${projectRoot}/`)) {
+        state.cwdLeft = 'the Bash session starts outside the checkout';
+    }
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
