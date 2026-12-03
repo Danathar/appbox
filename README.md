@@ -133,6 +133,7 @@ of `host/appbox-update`:
 | Box is 14+ days old, an app is open        | Rebuild still skipped                                          | "apps box is N days old", on every skipped run                      |
 | Rebuild starts / finishes                  | Box rebuilt (about a minute; launchers do not work meanwhile)  | "Updating the apps box", then "apps box updated"                    |
 | Rebuild finished but a launcher is missing | Claude install retried, launcher re-exported                   | Critical notification pointing at the journal                       |
+| Recreating the box fails during a rebuild  | Run fails; the old box may already be deleted                  | Critical notification with the journal and recreate commands        |
 
 **To apply an update right away:** quit the app (tray > Quit), then run
 `systemctl --user start appbox-update`. That runs the same daily logic now: it

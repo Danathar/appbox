@@ -470,6 +470,19 @@ assert_no_rebuild() {
   [[ "$(calls)" != *"Claude and Signal are ready."* ]]
 }
 
+@test "a failed assemble fails the run with a critical notification" {
+  box_age_days 7
+  export STUB_ASSEMBLE_EXIT=1
+  run_update
+  [ "$status" -eq 1 ]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -u critical apps box rebuild failed The old box may be gone."* ]]
+  [[ "$(calls)" == *"See: journalctl --user -u appbox-update."* ]]
+  [[ "$(calls)" == *"recreate it with: distrobox assemble create --file $REPO/distrobox.ini"* ]]
+  [[ "$(calls)" != *"apps box updated"* ]]
+  [[ "$(calls)" != *"distrobox enter"* ]]
+  [ -z "$(ls -A "$SCRIPT_TMP")" ]
+}
+
 # --- guarded apps block the rebuild ---------------------------------------
 
 @test "the running-app check looks for exactly the guarded apps" {
