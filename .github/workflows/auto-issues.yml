@@ -24,7 +24,8 @@ name: Auto issues
 #     person can confirm a fix by running the workflow by hand.
 #   - Pull request runs are ignored: they say nothing about main.
 #   - `cancelled` and `skipped` are neither pass nor fail and change nothing.
-#     build-appbox cancels superseded runs, which is normal.
+#     A build-appbox run on main still waiting its turn is cancelled when a
+#     newer one queues behind the running build, which is normal.
 #   - One issue per workflow, titled `Scheduled run failing: <name>`, matched by
 #     exact title AND by the Actions bot as author, so an issue anyone else
 #     opens with that title is never reused or closed. Issues are listed, not

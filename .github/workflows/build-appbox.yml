@@ -19,9 +19,11 @@ on:
 env:
   IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}
 
+# Only pull request builds are cancelled by a newer run. A run on main pushes
+# and then signs; stopped between the two, it leaves an unsigned image in GHCR.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   push-ghcr:
