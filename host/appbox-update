@@ -286,7 +286,13 @@ rebuild_box() {
 
     notify "Updating the apps box" "$(app_names) will be back in a minute or two."
     echo "Rebuilding '${box}' from ${pinned} (was ${age_days} day(s) old)"
-    distrobox assemble create --replace --file "${tmp_ini}"
+    # The old box is deleted first, so a failure here can leave no box at all.
+    # (distrobox is an external command: testing it leaves errexit alone.)
+    if ! distrobox assemble create --replace --file "${tmp_ini}"; then
+        notify -u critical "apps box rebuild failed" \
+            "The old box may be gone. See: journalctl --user -u appbox-update. If it is gone, recreate it with: distrobox assemble create --file ${ini}"
+        exit 1
+    fi
     rm -f "${state_dir}"/nudged-* "${state_dir}"/offered-*
 
     # If an install failed during init (flaky network), its launcher was not
