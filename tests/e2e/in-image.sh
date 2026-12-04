@@ -79,6 +79,26 @@ check "${sync} exists and is executable" test -x "${sync}"
 check "${sync} is scripts/claude-desktop-sync from this checkout" cmp -s "${sync}" "${src}/scripts/claude-desktop-sync"
 check "distrobox.ini runs ${sync} as its init hook" grep -qx "init_hooks=${sync}" "${src}/distrobox.ini"
 
+echo "== Update on launch"
+launch=/usr/libexec/appbox/launch
+make_launchers=/usr/libexec/appbox/make-launchers
+check "${launch} exists and is executable" test -x "${launch}"
+check "${launch} is scripts/appbox-launch from this checkout" cmp -s "${launch}" "${src}/scripts/appbox-launch"
+check "${make_launchers} exists and is executable" test -x "${make_launchers}"
+check "${make_launchers} is scripts/appbox-make-launchers from this checkout" \
+  cmp -s "${make_launchers}" "${src}/scripts/appbox-make-launchers"
+check "the download directory for launch exists, with apt's partial/" test -d /var/cache/appbox/archives/partial
+# The base image's docker-clean hook empties apt's own archive directory; the
+# launcher's downloads must live somewhere it does not touch.
+not_cleaned() { ! grep -rqs '/var/cache/appbox' /etc/apt/apt.conf.d/; }
+check "no apt hook cleans /var/cache/appbox" not_cleaned
+launched_ok() {
+  local out
+  out="$("${launch}" no-such-package -- echo started 2> /dev/null)"
+  [ "${out}" = started ]
+}
+check "launch starts its command when there is nothing to install" launched_ok
+
 echo "== packages/appbox.packages"
 mapfile -t extra < <(grep -Ev '^[[:space:]]*(#|$)' "${src}/packages/appbox.packages")
 if [ "${#extra[@]}" -eq 0 ]; then
@@ -143,6 +163,34 @@ if [ "${apt_ok}" = 1 ]; then
     check "with claude-desktop installed the hook exits 0 (exit ${hook_status})" hook_exited_0
     check "with claude-desktop installed the hook never calls apt-get (install only, never upgrade)" \
       [ ! -e "${apt_called}" ]
+
+    # The hook also writes the launchers distrobox.ini exports, every start.
+    for desktop in signal-desktop.desktop com.anthropic.Claude.desktop; do
+      written="/usr/local/share/applications/${desktop}"
+      check "the hook wrote ${written}" test -s "${written}"
+      all_exec_launch() {
+        grep -q '^Exec=' "$1" && ! grep '^Exec=' "$1" | grep -qv "^Exec=${launch} [a-z-]* -- "
+      }
+      check "every Exec line of ${written} goes through ${launch}" all_exec_launch "${written}"
+      same_exec_count() {
+        [ "$(grep -c '^Exec=' "$1")" = "$(grep -c '^Exec=' "/usr/share/applications/${desktop}")" ]
+      }
+      check "${written} keeps every Exec line of the vendor's file" same_exec_count "${written}"
+    done
+    check "Signal's launcher runs launch for signal-desktop" \
+      grep -q "^Exec=${launch} signal-desktop -- " /usr/local/share/applications/signal-desktop.desktop
+    check "Claude's launcher runs launch for claude-desktop" \
+      grep -q "^Exec=${launch} claude-desktop -- " /usr/local/share/applications/com.anthropic.Claude.desktop
+
+    # distrobox assemble exports exactly these paths right after the box's
+    # first start, so each must exist once the hook has run.
+    exported_apps="$(sed -n 's/^exported_apps=//p' "${src}/distrobox.ini")"
+    check "distrobox.ini exports some apps" [ -n "${exported_apps}" ]
+    for exported in ${exported_apps}; do
+      check "distrobox.ini exports ${exported}, which exists after the hook" test -s "${exported}"
+      check "the exported ${exported} starts its app through ${launch}" \
+        grep -q "^Exec=${launch} [a-z-]* -- " "${exported}"
+    done
   else
     fail "cannot check the already-installed case: the hook did not install claude-desktop"
   fi

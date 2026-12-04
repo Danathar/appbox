@@ -45,9 +45,11 @@ Two ordering rules follow from this:
   The image is public. Add the vendor's apt repo and install at box start from
   an init hook, the way `scripts/claude-desktop-sync` does. Only apps whose
   licence allows redistribution (Signal is AGPL-3.0) are baked in.
-- **An open app is never touched.** Init hooks install only, never upgrade,
-  and always exit 0. Upgrades happen in `host/appbox-update`, only for closed
-  apps listed in `guarded_apps`.
+- **An open app's files are never changed.** Init hooks install only, never
+  upgrade, and always exit 0. While an app is open, `host/appbox-update` only
+  downloads its update. Upgrades happen only for a closed app: in
+  `host/appbox-update` (apps in `guarded_apps`), or in `scripts/appbox-launch`
+  right before the app starts, which always starts the app in the end.
 - **Do not test `host/appbox-update` against a real `apps` box** while Signal
   or Claude is open. Use the throwaway ini method in
   [docs/working-on-the-repo.md](docs/working-on-the-repo.md#testing-changes-to-the-update-script-safely).
@@ -66,7 +68,7 @@ running them first saves a round trip.
 ```sh
 # Shell scripts: shellcheck, in a container so nothing is installed on the host
 podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable \
-    host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync
+    host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers
 
 # Unit tests for the shell scripts (bats-core)
 bats tests/unit

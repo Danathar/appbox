@@ -1,0 +1,190 @@
+#!/bin/bash
+# Start a guarded app, first installing an update for it that host/appbox-update
+# downloaded while the app was open.
+#
+# Usage: launch PACKAGE -- COMMAND [ARG...]
+#
+# This is the Exec line of the app launchers that make-launchers writes to
+# /usr/local/share/applications, so it runs every time the app is started from
+# the desktop. Installed at /usr/libexec/appbox/launch.
+#
+# The one rule: COMMAND always runs. Every update step happens in a subshell,
+# and any failure there (no pending download, apt busy, a broken package
+# state, a bug in this script) only means the version already installed
+# starts. The update is retried on the next start.
+#
+# It never changes files under a running app:
+#   - nothing is installed while PACKAGE itself is running in this box (a second
+#     click on the launcher while the app sits in the tray);
+#   - if the install would also change other packages (shared libraries), or
+#     dpkg first has an interrupted install to finish, while another guarded app
+#     is running, it waits for the weekly rebuild instead.
+#
+# It shares a lock with host/appbox-update's apt runs in this box, so the app
+# never starts while the updater is still installing it.
+#
+# Logs to ${XDG_STATE_HOME:-~/.local/state}/appbox/launch.log.
+
+pkg="${1:-}"
+[ "$#" -gt 0 ] && shift
+[ "${1:-}" = "--" ] && shift
+if [ -z "${pkg}" ] || [ "$#" -eq 0 ]; then
+    echo "usage: launch PACKAGE -- COMMAND [ARG...]" >&2
+    exit 2
+fi
+
+# The same list as guarded_apps in host/appbox-update: each entry is both the
+# Debian package name and the process name.
+guarded_apps="claude-desktop signal-desktop"
+# Where host/appbox-update puts downloads for the next start. Not apt's own
+# archive directory: the base image's docker-clean apt hook empties that after
+# every dpkg run and every `apt-get update`.
+cache="${APPBOX_LAUNCH_CACHE:-/var/cache/appbox/archives}"
+state="${XDG_STATE_HOME:-${HOME}/.local/state}/appbox"
+log="${state}/launch.log"
+
+log() {
+    printf '%s %s: %s\n' "$(date '+%F %T')" "${pkg}" "$*" >> "${log}" 2> /dev/null || true
+}
+
+app_label() {
+    case "$1" in
+        claude-desktop) echo "Claude" ;;
+        signal-desktop) echo "Signal" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# Best effort. notify-send is not in the image; gdbus is.
+notify() {
+    timeout 5 gdbus call --session --dest org.freedesktop.Notifications \
+        --object-path /org/freedesktop/Notifications \
+        --method org.freedesktop.Notifications.Notify \
+        appbox 0 system-software-update "$1" "$2" '[]' \
+        "{'desktop-entry': <'appbox'>}" 8000 > /dev/null 2>&1 || true
+}
+
+# Succeed if any of the named processes runs in this box. distrobox boxes share
+# the host's PID namespace, so a process belongs to this box only if it shares
+# this script's mount namespace. If that cannot be read, assume it is running:
+# never guess "safe".
+running_here() {
+    local own pid
+    own="$(readlink /proc/self/ns/mnt 2> /dev/null)" || return 0
+    [ -n "${own}" ] || return 0
+    for pid in $(pgrep -x "$(echo "$*" | tr ' ' '|')"); do
+        [ "$(readlink "/proc/${pid}/ns/mnt" 2> /dev/null)" = "${own}" ] && return 0
+    done
+    return 1
+}
+
+apt_opts=(-o "Dir::Cache::archives=${cache}" -o DPkg::Lock::Timeout=20)
+
+# Remove the downloads that are installed now (the app's own and any
+# dependency fetched with it). A download for a version not installed yet,
+# such as the other app's pending update, stays. apt names them
+# NAME_VERSION_ARCH.deb, with an epoch's ":" written as "%3a".
+clean_cache() {
+    local f base name version
+    for f in "${cache}"/*.deb; do
+        [ -e "${f}" ] || continue
+        base="$(basename "${f}" .deb)"
+        name="${base%%_*}"
+        version="${base#*_}"
+        version="${version%_*}"
+        version="${version//%3a/:}"
+        [ "$(dpkg-query -W -f '${Version}' "${name}" 2> /dev/null)" = "${version}" ] || continue
+        sudo -n rm -f "${f}" 2> /dev/null || true
+    done
+}
+
+try_update() {
+    # pipefail: a failed apt-get -s must not pass as "changes nothing" just
+    # because the awk after it succeeded.
+    set -u -o pipefail
+    local installed candidate others changes p label other_running=""
+
+    mkdir -p "${state}" 2> /dev/null || true
+
+    # One apt run at a time: two quick clicks, or a click while
+    # host/appbox-update is upgrading this app in the box (it takes the same
+    # lock). Starting the app then would run it on a half-installed package,
+    # so wait, and say why the start is slow.
+    exec 9>> "${state}/launch.lock" || return 0
+    if ! flock -n 9; then
+        notify "Finishing an update" "$(app_label "${pkg}") opens when it is done."
+        if ! flock -w "${APPBOX_LAUNCH_LOCK_WAIT:-120}" 9; then
+            log "an update held the lock too long; starting without updating"
+            return 0
+        fi
+    fi
+
+    if running_here "${pkg}"; then
+        return 0 # already open: the launcher only brings it to the front
+    fi
+
+    installed="$(dpkg-query -W -f '${Version}' "${pkg}" 2> /dev/null)" || return 0
+    candidate="$(timeout 60 apt-cache policy "${pkg}" 2> /dev/null | awk '/Candidate:/ { print $2 }')"
+    if [ -z "${candidate}" ] || [ "${candidate}" = "(none)" ] || [ "${candidate}" = "${installed}" ]; then
+        return 0
+    fi
+    # Only the candidate, already downloaded, is installed here. Downloading
+    # now would hold up the start for as long as the network takes, and an
+    # older download (the candidate moved on since) would only fail.
+    if ! ls "${cache}/${pkg}_${candidate//:/%3a}_"*.deb > /dev/null 2>&1; then
+        return 0
+    fi
+
+    for p in ${guarded_apps}; do
+        [ "${p}" = "${pkg}" ] && continue
+        running_here "${p}" && other_running="${other_running:+${other_running} }${p}"
+    done
+
+    # An earlier install that was cut short (power loss) leaves dpkg
+    # half-done, and apt refuses to install anything until it is finished.
+    # Finishing it may run the other app's package scripts, so not while
+    # that app is open.
+    if [ -n "$(dpkg --audit 2> /dev/null)" ]; then
+        if [ -n "${other_running}" ]; then
+            log "dpkg has an interrupted install to finish, but ${other_running} is running; starting ${installed}"
+            return 0
+        fi
+        log "finishing an interrupted package install"
+        # The log is the user's file: the redirect is meant to run as the user.
+        # 9>&-: nothing apt starts may keep holding the lock.
+        { sudo -n env DEBIAN_FRONTEND=noninteractive dpkg --configure -a 9>&-; } >> "${log}" 2>&1 ||
+            log "could not finish it; the weekly rebuild replaces the box"
+    fi
+
+    # Which packages would the install change? Simulated, so nothing changes.
+    if ! changes="$(timeout 60 apt-get -s "${apt_opts[@]}" install --only-upgrade "${pkg}" 2> /dev/null |
+        awk '/^(Inst|Remv) / { print $2 }')"; then
+        log "could not simulate the upgrade to ${candidate}; starting ${installed}"
+        return 0
+    fi
+    others="$(echo "${changes}" | grep -vx "${pkg}" | tr '\n' ' ')"
+    others="${others% }"
+    if [ -n "${others}" ] && [ -n "${other_running}" ]; then
+        log "${candidate} also changes ${others} while ${other_running} is running; leaving ${installed} for the weekly rebuild"
+        return 0
+    fi
+
+    label="$(app_label "${pkg}")"
+    log "installing ${candidate} over ${installed}${others:+ (with ${others})}"
+    notify "Installing the ${label} update" "${label} ${candidate} opens in a few seconds."
+    # --no-download: only the files already downloaded. No timeout: killing
+    # dpkg halfway is what leaves a package broken.
+    if { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y -q "${apt_opts[@]}" \
+        --no-download install --only-upgrade "${pkg}" 9>&-; } >> "${log}" 2>&1; then
+        log "installed ${candidate}"
+        clean_cache
+    else
+        log "install of ${candidate} failed; starting ${installed} (see the apt output above)"
+    fi
+}
+
+# A subshell: whatever happens in it, even a crash under set -u, the exec below
+# still runs.
+(try_update)
+
+exec "$@"

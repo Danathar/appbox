@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Hidden launcher that appbox-update's notifications name (the
+# desktop-entry hint). Plasma keeps a notification in its history only when
+# it can match it to an installed launcher like this one. appbox-update
+# copies this file to ~/.local/share/applications/appbox.desktop; it does
+# not show up in the app menu.
+Type=Application
+Name=appbox
+Comment=Updates for the apps box
+Icon=system-software-update
+Exec=true
+NoDisplay=true
+X-GNOME-UsesNotifications=true
