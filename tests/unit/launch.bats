@@ -157,7 +157,8 @@ launch() { run "$LAUNCH" "$@"; }
   launch signal-desktop -- app 8>&-
   wait "$holder"
   [[ "$(calls)" == *"Finishing an update Signal opens when it is done."* ]]
-  [ "$(line_of 'lock-released')" -lt "$(line_of 'app-started')" ]
+  [ "$(line_of 'lock-released')" -lt "$(line_of 'sudo -n env DEBIAN_FRONTEND=noninteractive apt-get')" ]
+  [ "$(line_of 'sudo -n env DEBIAN_FRONTEND=noninteractive apt-get')" -lt "$(line_of 'app-started')" ]
   grep -q "an update has held the lock a long time" "$LOG"
 }
 
