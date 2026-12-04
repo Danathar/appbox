@@ -155,9 +155,8 @@ notify_entry="${XDG_DATA_HOME:-${HOME}/.local/share}/applications/appbox.desktop
 install_notify_entry() {
     local src="${repo_dir}/host/appbox.desktop"
     [ -f "${src}" ] || return 0
-    if [ -f "${notify_entry}" ] && [ "$(cat "${src}")" = "$(cat "${notify_entry}")" ]; then
-        return 0
-    fi
+    # Already current: nothing to do.
+    [ -f "${notify_entry}" ] && [ "$(cat "${src}")" = "$(cat "${notify_entry}")" ] && return 0
     if mkdir -p "$(dirname "${notify_entry}")" 2> /dev/null &&
         cp "${src}" "${notify_entry}" 2> /dev/null; then
         echo "Installed ${notify_entry}"
