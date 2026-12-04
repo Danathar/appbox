@@ -1524,7 +1524,7 @@ function checkSegment(words, state) {
         // systemd-run can replace the settings environment the hook relies on,
         // even when it leaves the command itself unchanged.
         if (cmd === 'systemd-run' && args.some((a, i) =>
-            (/^(?:--setenv|-[A-Za-z]*E)$/.test(a) && /^HOME=/.test(args[i + 1] ?? '')) ||
+            (/^(?:--setenv|-[A-Za-z]*E)$/.test(a) && /^HOME=/.test(args[i + 1])) ||
             /^(?:--setenv=|-[A-Za-z]*E)HOME=/.test(a))) {
             return block('Blocked: `systemd-run --setenv HOME=...` removes the settings environment that keeps git inside the checked checkout. Run git directly from the project.');
         }
