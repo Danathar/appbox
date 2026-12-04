@@ -181,6 +181,16 @@ if [ "${apt_ok}" = 1 ]; then
       grep -q "^Exec=${launch} signal-desktop -- " /usr/local/share/applications/signal-desktop.desktop
     check "Claude's launcher runs launch for claude-desktop" \
       grep -q "^Exec=${launch} claude-desktop -- " /usr/local/share/applications/com.anthropic.Claude.desktop
+
+    # distrobox assemble exports exactly these paths right after the box's
+    # first start, so each must exist once the hook has run.
+    exported_apps="$(sed -n 's/^exported_apps=//p' "${src}/distrobox.ini")"
+    check "distrobox.ini exports some apps" [ -n "${exported_apps}" ]
+    for exported in ${exported_apps}; do
+      check "distrobox.ini exports ${exported}, which exists after the hook" test -s "${exported}"
+      check "the exported ${exported} starts its app through ${launch}" \
+        grep -q "^Exec=${launch} [a-z-]* -- " "${exported}"
+    done
   else
     fail "cannot check the already-installed case: the hook did not install claude-desktop"
   fi

@@ -138,6 +138,9 @@ hand: `git -C ~/claude/appbox fetch && git -C ~/claude/appbox reset --hard origi
   `hosts/<hostname>.ini` and `hosts/<hostname>.env`.
 - Use full `.desktop` paths in `exported_apps`, found with
   `dpkg -L <package> | grep '\.desktop$'`.
+  Signal and Claude are the exception: their entries point at the copies
+  `make-launchers` writes to `/usr/local/share/applications` (same names),
+  so they start through `launch` and install a downloaded update.
 
 ## Checking on a machine
 

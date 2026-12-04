@@ -456,10 +456,10 @@ assert_no_rebuild() {
   export STUB_ASSEMBLE_MISSING="com.anthropic.Claude.desktop"
   run_update
   assert_rebuild_exit
-  [[ "$output" == *"Launcher for /usr/share/applications/com.anthropic.Claude.desktop is missing; retrying install and export"* ]]
+  [[ "$output" == *"Launcher for /usr/local/share/applications/com.anthropic.Claude.desktop is missing; retrying install and export"* ]]
   [[ "$(calls)" == *"distrobox enter apps -- sudo sh -c /usr/libexec/appbox/claude-desktop-sync"* ]]
-  [[ "$(calls)" == *"distrobox enter apps -- distrobox-export --app /usr/share/applications/com.anthropic.Claude.desktop"* ]]
-  [[ "$(calls)" != *"--app /usr/share/applications/signal-desktop.desktop"* ]]
+  [[ "$(calls)" == *"distrobox enter apps -- distrobox-export --app /usr/local/share/applications/com.anthropic.Claude.desktop"* ]]
+  [[ "$(calls)" != *"--app /usr/local/share/applications/signal-desktop.desktop"* ]]
   [ -e "$HOME/.local/share/applications/apps-com.anthropic.Claude.desktop" ]
   [[ "$(calls)" == *"apps box updated Claude and Signal are ready."* ]]
 }
