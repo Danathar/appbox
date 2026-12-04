@@ -506,6 +506,20 @@ function checkoutRoot() {
         return resolve(dir);
     }
 }
+/** Starting state for the session directory supplied by the hook. */
+export function sessionState(cwd) {
+    if (typeof cwd !== 'string' || !cwd) return {};
+    const root = checkoutRoot();
+    let real = resolve(cwd);
+    try {
+        real = realpathSync(real);
+    } catch {
+        // A directory that cannot be resolved is judged by its text.
+    }
+    if (real === root || real.startsWith(root === '/' ? root : `${root}/`)) return {};
+    return { cwdLeft: 'the Bash session starts outside the checkout' };
+}
+
 
 /** True when this tokenized segment runs a cd, pushd or popd that may leave the checkout. */
 export function leavesCheckout(words, cdpath) {
@@ -1510,7 +1524,8 @@ function checkSegment(words, state) {
         // systemd-run can replace the settings environment the hook relies on,
         // even when it leaves the command itself unchanged.
         if (cmd === 'systemd-run' && args.some((a, i) =>
-            (a === '--setenv' && /^HOME=/.test(args[i + 1] ?? '')) || /^--setenv=HOME=/.test(a))) {
+            (/^(?:--setenv|-[A-Za-z]*E)$/.test(a) && /^HOME=/.test(args[i + 1] ?? '')) ||
+            /^(?:--setenv=|-[A-Za-z]*E)HOME=/.test(a))) {
             return block('Blocked: `systemd-run --setenv HOME=...` removes the settings environment that keeps git inside the checked checkout. Run git directly from the project.');
         }
         // Look through to the command they run, wherever it starts.
@@ -1527,16 +1542,6 @@ export function checkCommand(command, outer = {}) {
     // Whether this command line looks up the pids of Signal or Claude in a substitution (see wordHasAppPids).
     const state = Object.create(outer);
     state.appLookup = subs.some((sub) => APP_PID_LOOKUP.test(sub));
-    const projectRoot = checkoutRoot();
-    let sessionCwd = process.cwd();
-    try {
-        sessionCwd = realpathSync(sessionCwd);
-    } catch {
-        // A missing current directory is not a valid shell session.
-    }
-    if (sessionCwd !== projectRoot && !sessionCwd.startsWith(`${projectRoot}/`)) {
-        state.cwdLeft = 'the Bash session starts outside the checkout';
-    }
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
@@ -1578,7 +1583,7 @@ export function main(check = checkCommand, budgetMs = BUDGET_MS) {
         const command = payload?.tool_input?.command;
         if (typeof command !== 'string' || !command.trim()) process.exit(0);
         startBudget(budgetMs);
-        const result = check(command);
+        const result = check(command, sessionState(payload.cwd));
         if (result) {
             process.stderr.write(`guard-bash: ${result.reason}\n`);
             process.exit(2);

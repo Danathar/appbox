@@ -64,8 +64,8 @@ function hookCommand() {
 // call as JSON on stdin. Exit 2, or a "deny" decision on stdout, refuses.
 function decide(command, cwd = ROOT) {
     const result = spawnSync('bash', ['-c', hookCommand()], {
-        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
-        cwd,
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }),
+        cwd: ROOT,
         env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT.replace(/\/$/, '') },
         encoding: 'utf8',
     });

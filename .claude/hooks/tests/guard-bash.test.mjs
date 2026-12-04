@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, tokenize } from '../guard-bash.mjs';
+import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, tokenize } from '../guard-bash.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -801,6 +801,68 @@ test('a project directory that does not exist is taken as written, and a cd insi
     } finally {
         if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
         else process.env.CLAUDE_PROJECT_DIR = saved;
+    }
+});
+
+test('the payload cwd determines whether the session starts outside the checkout', () => {
+    const saved = process.env.CLAUDE_PROJECT_DIR;
+    const base = mkdtempSync(join(tmpdir(), 'guard-cwd-'));
+    try {
+        const real = realpathSync(base);
+        const root = join(real, 'project');
+        mkdirSync(join(root, 'tests'), { recursive: true });
+        mkdirSync(join(real, 'project-other'));
+        symlinkSync(real, join(root, 'out'));
+        symlinkSync(root, join(real, 'in'));
+        process.env.CLAUDE_PROJECT_DIR = root;
+        for (const cwd of [undefined, null, '', 42]) {
+            assert.deepEqual(sessionState(cwd), {}, String(cwd));
+        }
+        for (const cwd of [root, `${root}/`, join(root, 'tests'), join(root, 'nosuchdir'), join(real, 'in')]) {
+            assert.equal(checkCommand('git status', sessionState(cwd)), null, cwd);
+        }
+        for (const cwd of [real, join(real, 'project-other'), join(root, 'out'), join(real, 'nosuchdir')]) {
+            assert.match(checkCommand('git status', sessionState(cwd))?.reason ?? '', /session starts outside/, cwd);
+        }
+        for (const command of ['echo "$(git status)"', "sh -c 'git status'", 'cd tests && git status']) {
+            assert.match(checkCommand(command, sessionState(real))?.reason ?? '', /session starts outside/, command);
+        }
+        assert.equal(checkCommand('cd "$CLAUDE_PROJECT_DIR"', sessionState(real)), null);
+        process.env.CLAUDE_PROJECT_DIR = '/';
+        assert.deepEqual(sessionState(real), {});
+    } finally {
+        rmSync(base, { recursive: true, force: true });
+        if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+        else process.env.CLAUDE_PROJECT_DIR = saved;
+    }
+});
+
+test('hook protocol uses the payload cwd rather than the hook process cwd', () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const run = (cwd) =>
+        runHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd }), { CLAUDE_PROJECT_DIR: root });
+    const inside = run(root);
+    assert.equal(inside.status, 0, inside.stderr);
+    const outside = run('/');
+    assert.equal(outside.status, 2, outside.stderr);
+    assert.match(outside.stderr, /session starts outside the checkout/);
+});
+
+test('systemd-run may not replace HOME for the git it starts', () => {
+    for (const option of ['--setenv=HOME=/tmp', '--setenv HOME=/tmp', '-E HOME=/tmp', '-EHOME=/tmp', '-PE HOME=/tmp', '-PEHOME=/tmp']) {
+        const command = `systemd-run --user ${option} git diff`;
+        assert.match(checkCommand(command)?.reason ?? '', /systemd-run --setenv HOME/, command);
+    }
+    for (const command of [
+        'systemd-run --user --setenv=MYHOME=/tmp true',
+        'systemd-run --user --setenv MYHOME=/tmp true',
+        'systemd-run --user -E LANG=C true',
+        'systemd-run --user echo x--setenv=HOME=1',
+        'systemd-run --user echo x--setenv HOME=1',
+        'systemd-run --user echo -Ex HOME=1',
+        'flatpak-spawn --host grep -E HOME= README.md',
+    ]) {
+        assert.equal(checkCommand(command), null, command);
     }
 });
 
