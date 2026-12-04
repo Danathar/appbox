@@ -137,8 +137,36 @@ EOF
     exit 0
 fi
 
+# Plasma keeps a notification in its history only when the notification names
+# an installed launcher (the desktop-entry hint). Without one, appbox's
+# notifications popped up and were gone for good once they timed out (seen on
+# aurora-think on 2026-12-04, while a test that named Konsole was kept).
+# install_notify_entry puts the hidden host/appbox.desktop in place for that.
 notify() {
-    notify-send -a appbox -i system-software-update "$@" 2> /dev/null || true
+    notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox \
+        "$@" 2> /dev/null || true
+}
+
+# Copy host/appbox.desktop to the user's applications directory when it is
+# missing or out of date, and tell Plasma to re-read its launchers so the
+# first notification of this run already matches it. Best effort: nothing
+# here may fail the run.
+notify_entry="${XDG_DATA_HOME:-${HOME}/.local/share}/applications/appbox.desktop"
+install_notify_entry() {
+    local src="${repo_dir}/host/appbox.desktop"
+    [ -f "${src}" ] || return 0
+    if [ -f "${notify_entry}" ] && [ "$(cat "${src}")" = "$(cat "${notify_entry}")" ]; then
+        return 0
+    fi
+    if mkdir -p "$(dirname "${notify_entry}")" 2> /dev/null &&
+        cp "${src}" "${notify_entry}" 2> /dev/null; then
+        echo "Installed ${notify_entry}"
+        if command -v kbuildsycoca6 > /dev/null; then
+            kbuildsycoca6 > /dev/null 2>&1 || true
+        fi
+    else
+        echo "Could not install ${notify_entry}; notifications will not stay in the history" >&2
+    fi
 }
 
 # Friendly name for a guarded app, for notifications.
@@ -357,6 +385,7 @@ if ! podman container exists "${box}"; then
     exit 0
 fi
 mkdir -p "${state_dir}"
+install_notify_entry
 
 created="$(podman inspect -f '{{.Created.Unix}}' "${box}")"
 age_days=$((($(date +%s) - created) / 86400))

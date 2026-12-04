@@ -305,8 +305,8 @@ assert_no_rebuild() {
   grep -Fxq "image=$pinned" "$STATE/assembled.ini"
   grep -Fxq "pull=false" "$STATE/assembled.ini"
   grep -Fxq "init_hooks=/usr/libexec/appbox/claude-desktop-sync" "$STATE/assembled.ini"
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update Updating the apps box"* ]]
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update apps box updated Claude and Signal are ready."* ]]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Updating the apps box"* ]]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox apps box updated Claude and Signal are ready."* ]]
 }
 
 @test "a successful rebuild exits 0 and removes its temporary ini" {
@@ -364,6 +364,7 @@ assert_no_rebuild() {
 @test "in-place upgrades do not refresh desktop caches" {
   box_age_days 1
   candidate signal-desktop 7.1.0
+  notify_entry_installed
   run_update
   [ "$status" -eq 0 ]
   [[ "$(calls)" != *"dbus-send"* ]]
@@ -466,7 +467,7 @@ assert_no_rebuild() {
   export STUB_ASSEMBLE_MISSING="com.anthropic.Claude.desktop" STUB_EXPORT_FAIL=1
   run_update
   [ "$status" -eq 1 ]
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -u critical apps box updated, but a launcher is missing"* ]]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox -u critical apps box updated, but a launcher is missing"* ]]
   [[ "$(calls)" != *"Claude and Signal are ready."* ]]
 }
 
@@ -475,7 +476,7 @@ assert_no_rebuild() {
   export STUB_ASSEMBLE_EXIT=1
   run_update
   [ "$status" -eq 1 ]
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -u critical apps box rebuild failed The old box may be gone."* ]]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox -u critical apps box rebuild failed The old box may be gone."* ]]
   [[ "$(calls)" == *"See: journalctl --user -u appbox-update."* ]]
   [[ "$(calls)" == *"recreate it with: distrobox assemble create --file $REPO/distrobox.ini"* ]]
   [[ "$(calls)" != *"apps box updated"* ]]
@@ -642,6 +643,84 @@ assert_no_rebuild() {
   [[ "$output" == *"Skipping rebuild:"* ]]
 }
 
+# --- keeping notifications in Plasma's history -------------------------------
+
+@test "notifications name appbox's launcher so Plasma keeps them in its history" {
+  box_age_days 7
+  export STUB_RUNNING="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Weekly apps update is waiting"* ]]
+}
+
+@test "a run installs the hidden appbox launcher and refreshes Plasma's launchers" {
+  box_age_days 1
+  run_update
+  [ "$status" -eq 0 ]
+  [ "$(cat "$REPO/host/appbox.desktop")" = "$(cat "$HOME/.local/share/applications/appbox.desktop")" ]
+  grep -Fxq "NoDisplay=true" "$HOME/.local/share/applications/appbox.desktop"
+  [[ "$output" == *"Installed $HOME/.local/share/applications/appbox.desktop"* ]]
+  [ "$(count_calls '^kbuildsycoca6')" -eq 1 ]
+}
+
+@test "the launcher is installed before the first notification of the run" {
+  box_age_days 7
+  export STUB_RUNNING="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  local refresh notice
+  refresh=$(grep -n '^kbuildsycoca6' "$CALLS" | head -n 1 | cut -d: -f1)
+  notice=$(grep -n '^notify-send' "$CALLS" | head -n 1 | cut -d: -f1)
+  [ "$refresh" -lt "$notice" ]
+}
+
+@test "an up-to-date appbox launcher is left alone" {
+  box_age_days 1
+  notify_entry_installed
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Installed "*"appbox.desktop"* ]]
+  [[ "$(calls)" != *"kbuildsycoca6"* ]]
+}
+
+@test "an out-of-date appbox launcher is replaced" {
+  box_age_days 1
+  mkdir -p "$HOME/.local/share/applications"
+  echo "[Desktop Entry]" >"$HOME/.local/share/applications/appbox.desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [ "$(cat "$REPO/host/appbox.desktop")" = "$(cat "$HOME/.local/share/applications/appbox.desktop")" ]
+}
+
+@test "the appbox launcher goes under XDG_DATA_HOME when it is set" {
+  box_age_days 1
+  export XDG_DATA_HOME="$SANDBOX/xdg-data"
+  run_update
+  [ "$status" -eq 0 ]
+  [ "$(cat "$REPO/host/appbox.desktop")" = "$(cat "$SANDBOX/xdg-data/applications/appbox.desktop")" ]
+  [ ! -e "$HOME/.local/share/applications/appbox.desktop" ]
+}
+
+@test "a launcher that cannot be written does not fail the run" {
+  box_age_days 7
+  export STUB_RUNNING="signal-desktop"
+  mkdir -p "$HOME/.local/share"
+  : >"$HOME/.local/share/applications" # a file where the directory should be
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not install $HOME/.local/share/applications/appbox.desktop"* ]]
+  [[ "$output" == *"Skipping rebuild:"* ]]
+  [[ "$(calls)" == *"notify-send"* ]]
+}
+
+@test "a desktop without kbuildsycoca6 still gets the launcher" {
+  box_age_days 1
+  rm -f "$STUBS/kbuildsycoca6"
+  run_update
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.local/share/applications/appbox.desktop" ]
+}
+
 # --- in-place upgrades of closed apps ---------------------------------------
 
 @test "apt lists are refreshed in the box before checking versions" {
@@ -682,7 +761,7 @@ assert_no_rebuild() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"signal-desktop 7.1.0 is available, but "*"(pid $STUB_APP_PID) is running; leaving 7.0.0"* ]]
   [[ "$(calls)" != *"--only-upgrade"* ]]
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update Signal 7.1.0 is ready Quit Signal (tray > Quit)"* ]]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Signal 7.1.0 is ready Quit Signal (tray > Quit)"* ]]
   [ -e "$(state_dir)/offered-signal-desktop-7.1.0" ]
   run_update
   [ "$(count_calls 'Signal 7.1.0 is ready')" -eq 1 ]
