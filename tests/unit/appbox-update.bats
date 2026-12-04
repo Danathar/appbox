@@ -850,7 +850,7 @@ assert_no_rebuild() {
   [[ "$(calls)" == *"apt-get -y -q -o Dir::Cache::archives=/var/cache/appbox/archives install --only-upgrade --download-only signal-desktop"* ]]
   [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
   [ "$(cat "$STATE/downloaded/signal-desktop")" = 7.1.0 ]
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Signal 7.1.0 is ready It installs the next time Signal starts: quit it (tray > Quit) and open it again."* ]]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Signal 7.1.0 is ready It installs on the daily check after Signal is closed (tray > Quit)."* ]]
   [ -e "$(state_dir)/offered-signal-desktop-7.1.0" ]
   app_check_due
   run_update
@@ -859,6 +859,27 @@ assert_no_rebuild() {
   app_check_due
   run_update
   [ "$(count_calls 'Signal 7.2.0 is ready')" -eq 1 ]
+}
+
+@test "with a launcher that runs launch, the notice says restarting the app installs it" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="signal-desktop"
+  mkdir -p "$HOME/.local/share/applications"
+  echo "Exec=/usr/bin/distrobox-enter  -n apps  --   /usr/libexec/appbox/launch signal-desktop -- /opt/Signal/signal-desktop  %U" \
+    >"$HOME/.local/share/applications/apps-signal-desktop.desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" == *"Signal 7.1.0 is ready It installs the next time Signal starts: quit it (tray > Quit) and open it again."* ]]
+}
+
+@test "another app's launch line does not count for this one" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="signal-desktop"
+  mkdir -p "$HOME/.local/share/applications"
+  echo "Exec=/usr/bin/distrobox-enter  -n apps  --   /usr/libexec/appbox/launch claude-desktop -- claude-desktop %U" \
+    >"$HOME/.local/share/applications/apps-com.anthropic.Claude.desktop"
+  run_update
+  [[ "$(calls)" == *"Signal 7.1.0 is ready It installs on the daily check after Signal is closed"* ]]
 }
 
 @test "the launcher's download directory is made before downloading" {

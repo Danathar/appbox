@@ -50,7 +50,7 @@ setup_sandbox() {
 
   # Real tools the scripts (and the stubs) need besides the stubbed ones.
   local tool path
-  for tool in bash cat cp sed head tr cut awk date seq mkdir touch rm mktemp \
+  for tool in bash cat cp sed head tr cut awk date seq mkdir touch rm mktemp grep \
     basename dirname readlink ln ls; do
     path=$(command -v "$tool") || {
       echo "test host lacks $tool" >&2

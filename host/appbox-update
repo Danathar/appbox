@@ -365,6 +365,16 @@ rebuild_box() {
     notify "apps box updated" "$(app_names) are ready."
 }
 
+# Succeed if the exported launcher of the given app runs it through
+# /usr/libexec/appbox/launch, which installs a downloaded update on start.
+# A box exported from the vendor's launchers (an older distrobox.ini, or a
+# make-launchers that fell back to plain copies) does not, and then a
+# download waits for the daily check after the app is closed.
+launches_through_launch() {
+    grep -qs -- "/usr/libexec/appbox/launch $1 -- " \
+        "${XDG_DATA_HOME:-${HOME}/.local/share}/applications/${box}-"*.desktop
+}
+
 # Upgrade each guarded app inside the box while it is closed. For an open app,
 # only download the update, for its launcher to install on the next start,
 # and say so once per new version.
@@ -396,8 +406,13 @@ upgrade_apps_in_place() {
             fi
             marker="${state_dir}/offered-${pkg}-${candidate}"
             if [ ! -e "${marker}" ]; then
-                notify "${label} ${candidate} is ready" \
-                    "It installs the next time ${label} starts: quit it (tray > Quit) and open it again."
+                if launches_through_launch "${pkg}"; then
+                    notify "${label} ${candidate} is ready" \
+                        "It installs the next time ${label} starts: quit it (tray > Quit) and open it again."
+                else
+                    notify "${label} ${candidate} is ready" \
+                        "It installs on the daily check after ${label} is closed (tray > Quit)."
+                fi
                 touch "${marker}"
             fi
         else
