@@ -57,13 +57,15 @@ rebuild_attempt="${state_dir}/rebuild-attempt"
 app_check_attempt="${state_dir}/app-check-attempt"
 app_check_stamp="${state_dir}/last-app-check"
 
-# Whole hours since the time saved in a stamp file (a large number if there
-# is none), and saving now in one. Saving is best effort.
+# hours_since FILE sets hours to the whole hours since the time saved in a
+# stamp file (a large number if there is none); stamp FILE saves now in one,
+# best effort.
+hours=0
 hours_since() {
-    local saved
-    saved="$(cat "$1" 2> /dev/null || true)"
+    local saved=""
+    read -r saved 2> /dev/null < "$1" || true
     case "${saved}" in '' | *[!0-9]*) saved=0 ;; esac
-    echo $((($(date +%s) - saved) / 3600))
+    hours=$((($(date +%s) - saved) / 3600))
 }
 stamp() {
     { mkdir -p "${state_dir}" && date +%s > "$1"; } 2> /dev/null || true
@@ -107,7 +109,7 @@ wait_for_remote() {
 # counts, so an offline laptop does not wait for the remote every 15 minutes).
 if [ "${APPBOX_SELF_UPDATE:-1}" = "1" ] && [ -z "${APPBOX_REEXECED:-}" ] &&
     [ "${1:-}" != "--show-config" ] &&
-    { [ "${1:-}" = "--force" ] || [ "$(hours_since "${self_update_stamp}")" -ge "${self_update_hours}" ]; }; then
+    { [ "${1:-}" = "--force" ] || { hours_since "${self_update_stamp}" && [ "${hours}" -ge "${self_update_hours}" ]; }; }; then
     stamp "${self_update_stamp}"
     wait_for_remote
     before="$(git -C "${repo_dir}" rev-parse HEAD)"
@@ -501,14 +503,20 @@ install_notify_entry
 created="$(podman inspect -f '{{.Created.Unix}}' "${box}")"
 age_days=$((($(date +%s) - created) / 86400))
 
+# Succeed, and say so, if the last rebuild attempt failed less than
+# retry_hours ago. The attempt file is removed when a rebuild finishes, so it
+# is only still there if that attempt failed. --force does not wait.
+rebuild_failed_recently() {
+    [ "${force}" -ne 1 ] || return 1
+    hours_since "${rebuild_attempt}"
+    [ "${hours}" -lt "${retry_hours}" ] || return 1
+    echo "The last rebuild attempt failed less than ${retry_hours} hour(s) ago; trying again later."
+}
+
 if [ "${force}" -eq 1 ] || [ "${age_days}" -ge "${max_age_days}" ]; then
     if running="$(app_running_in_box)"; then
         nudge_skipped_rebuild "${running}"
-    elif [ "${force}" -ne 1 ] && [ "$(hours_since "${rebuild_attempt}")" -lt "${retry_hours}" ]; then
-        # The attempt file is removed when a rebuild finishes, so it is only
-        # still there if that attempt failed.
-        echo "The last rebuild attempt failed less than ${retry_hours} hour(s) ago; trying again later."
-    else
+    elif ! rebuild_failed_recently; then
         stamp "${rebuild_attempt}"
         wait_for_network
         rebuild_box
@@ -526,12 +534,13 @@ fi
 
 # Once a day is enough for the app check; the 15-minute runs are for the
 # rebuild. --force checks now.
-checked="$(hours_since "${app_check_stamp}")"
-if [ "${force}" -ne 1 ] && [ "${checked}" -lt "${app_check_hours}" ]; then
-    echo "Apps were checked for updates ${checked} hour(s) ago; next check after ${app_check_hours}."
+hours_since "${app_check_stamp}"
+if [ "${force}" -ne 1 ] && [ "${hours}" -lt "${app_check_hours}" ]; then
+    echo "Apps were checked for updates ${hours} hour(s) ago; next check after ${app_check_hours}."
     exit 0
 fi
-if [ "${force}" -ne 1 ] && [ "$(hours_since "${app_check_attempt}")" -lt "${retry_hours}" ]; then
+hours_since "${app_check_attempt}"
+if [ "${force}" -ne 1 ] && [ "${hours}" -lt "${retry_hours}" ]; then
     echo "The last app check failed less than ${retry_hours} hour(s) ago; trying again later."
     exit 0
 fi

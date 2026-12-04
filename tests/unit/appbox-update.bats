@@ -789,6 +789,18 @@ assert_no_rebuild() {
   [ ! -e "$(state_dir)/rebuild-attempt" ]
 }
 
+@test "a rebuild attempt that failed half an hour ago waits, and the app check still runs" {
+  box_age_days 7
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  echo $(($(date +%s) - 1800)) >"$(state_dir)/rebuild-attempt"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The last rebuild attempt failed less than 1 hour(s) ago; trying again later."* ]]
+  [[ "$(calls)" != *"podman pull"* ]]
+  [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
+}
+
 @test "--force rebuilds even right after a failed attempt" {
   box_age_days 7
   mkdir -p "$(state_dir)"
