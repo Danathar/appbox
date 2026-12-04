@@ -269,10 +269,22 @@ case "$1" in
         printf '%s:\n  Installed: %s\n  Candidate: %s\n  Version table:\n' "$pkg" "$inst" "$cand"
         ;;
       env)
-        # env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade PKG
-        [ "${STUB_APT_INSTALL_EXIT:-0}" = 0 ] || exit "$STUB_APT_INSTALL_EXIT"
-        cat "$STUB_STATE/candidate/$pkg" >"$STUB_STATE/installed/$pkg"
+        case " $* " in
+          *" --download-only "*)
+            # A download for the next start: nothing is installed.
+            # STUB_APT_DOWNLOAD_EXIT fakes a failed download.
+            [ "${STUB_APT_DOWNLOAD_EXIT:-0}" = 0 ] || exit "$STUB_APT_DOWNLOAD_EXIT"
+            mkdir -p "$STUB_STATE/downloaded"
+            cat "$STUB_STATE/candidate/$pkg" >"$STUB_STATE/downloaded/$pkg"
+            ;;
+          *)
+            # env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade PKG
+            [ "${STUB_APT_INSTALL_EXIT:-0}" = 0 ] || exit "$STUB_APT_INSTALL_EXIT"
+            cat "$STUB_STATE/candidate/$pkg" >"$STUB_STATE/installed/$pkg"
+            ;;
+        esac
         ;;
+      mkdir) ;; # mkdir -p /var/cache/appbox/archives/partial
       /usr/libexec/appbox/claude-desktop-sync) ;;
       sh) ;; # sh -c "<init_hooks value>"
       distrobox-export)
@@ -359,6 +371,10 @@ notify_entry_installed() {
   mkdir -p "$HOME/.local/share/applications"
   cp "$REPO/host/appbox.desktop" "$HOME/.local/share/applications/appbox.desktop"
 }
+
+# app_check_due: forget the last app check, so the next run checks apps again
+# (as it would 20 hours later).
+app_check_due() { rm -f "$HOME/.local/state/appbox/last-app-check"; }
 
 # box_age_days N: the box was created N days (and an hour) ago.
 box_age_days() {

@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
-# Keep the appbox distrobox and its apps current, without ever touching an app
-# that is open.
+# Keep the appbox distrobox and its apps current, without ever changing the
+# files of an app that is open.
 #
-# Run daily by appbox-update.timer, which on a laptop usually means right
-# after the lid opens. Each run:
+# Run every 15 minutes by appbox-update.timer (and right after a laptop
+# wakes). Each run:
 #   - Rebuilds the box from the latest signed image once it is at least
 #     APPBOX_MAX_AGE_DAYS old, unless a guarded app is running in it. A
-#     skipped rebuild is retried the next day; you get a notification the
-#     first time one is skipped, and on every skipped run once the box is
-#     twice that age.
-#   - Otherwise (box not due yet, or the rebuild was skipped), upgrades each
-#     guarded app in place inside the box, but only if that app is closed. An
-#     open app with an update gets a notification asking you to quit it,
-#     once per new version.
+#     skipped rebuild is retried on the next run, so it happens within about
+#     15 minutes of the apps being closed. You get a notification the first
+#     time one is skipped, and once a day once the box is twice that age.
+#   - Otherwise (box not due yet, or the rebuild was skipped), once a day,
+#     checks each guarded app for an update. A closed app is upgraded in
+#     place. For an open app the update is only downloaded, into
+#     /var/cache/appbox/archives in the box; the app's launcher
+#     (/usr/libexec/appbox/launch) installs it the next time the app starts.
 #
 # Each run first fast-forwards the repo checkout this script lives in, so
 # changes pushed to the repo (this script, distrobox.ini, hosts/*.env) reach
 # every machine on its next run. Per-machine settings come from
 # hosts/<short hostname>.env in the repo; see hosts/example.env.
 #
-# Usage: appbox-update [--force]        --force ignores the age check, not the
+# Usage: appbox-update [--force]        --force ignores the age check and the
+#                                       once-a-day app check, not the
 #                                       running-app check
 #        appbox-update --show-config    print the effective settings and exit
 set -euo pipefail
@@ -152,6 +154,16 @@ notify() {
 # first notification of this run already matches it. Best effort: nothing
 # here may fail the run.
 notify_entry="${XDG_DATA_HOME:-${HOME}/.local/share}/applications/appbox.desktop"
+
+# Updates for an open app are downloaded here, inside the box, for its
+# launcher to install on the next start. Not apt's own archive directory: the
+# base image's docker-clean apt hook empties that after every dpkg run and
+# every `apt-get update`. Created by scripts/appbox.sh; made here too for a
+# box from an older image.
+launch_cache=/var/cache/appbox/archives
+# The timer runs every 15 minutes for the rebuild; the app check (apt-get
+# update in the box) runs only this often.
+app_check_hours=20
 install_notify_entry() {
     local src="${repo_dir}/host/appbox.desktop"
     [ -f "${src}" ] || return 0
@@ -246,11 +258,16 @@ nudge_skipped_rebuild() {
     local running="$1" marker
     marker="${state_dir}/nudged-$(podman inspect -f '{{.Id}}' "${box}" | cut -c1-12)"
     if [ "${age_days}" -ge $((max_age_days * 2)) ]; then
-        notify "apps box is ${age_days} days old" \
-            "Quit $(app_names) (tray > Quit), then run: systemctl --user start appbox-update"
+        # The timer runs every 15 minutes: say it once a day, not every run.
+        marker="${marker}-$(date +%F)"
+        if [ ! -e "${marker}" ]; then
+            notify "apps box is ${age_days} days old" \
+                "It updates by itself within about 15 minutes after $(app_names) are closed (tray > Quit)."
+            touch "${marker}"
+        fi
     elif [ ! -e "${marker}" ]; then
         notify "Weekly apps update is waiting" \
-            "It runs once $(app_names) are closed (tray > Quit): on the next daily check, or right away with: systemctl --user start appbox-update"
+            "It runs by itself within about 15 minutes after $(app_names) are closed (tray > Quit)."
         touch "${marker}"
     fi
     echo "Skipping rebuild: ${running} is running in '${box}'. Will retry next run."
@@ -348,12 +365,14 @@ rebuild_box() {
     notify "apps box updated" "$(app_names) are ready."
 }
 
-# Upgrade each guarded app inside the box, but only while it is closed. An
-# open app with an update gets one notification per new version.
+# Upgrade each guarded app inside the box while it is closed. For an open app,
+# only download the update, for its launcher to install on the next start,
+# and say so once per new version.
 upgrade_apps_in_place() {
     local pkg installed candidate running marker label
     echo "Checking for app updates in '${box}'"
     in_box sudo apt-get -qq -o Acquire::Retries=2 update
+    in_box sudo mkdir -p "${launch_cache}/partial"
     for pkg in ${guarded_apps}; do
         # shellcheck disable=SC2016 # ${Version} is a dpkg-query field, not a shell variable
         installed="$(in_box dpkg-query -W -f '${Version}' "${pkg}" 2> /dev/null)" || continue
@@ -364,16 +383,28 @@ upgrade_apps_in_place() {
         fi
         label="$(app_label "${pkg}")"
         if running="$(app_running_in_box "${pkg}")"; then
-            echo "${pkg} ${candidate} is available, but ${running} is running; leaving ${installed}"
+            echo "${pkg} ${candidate} is available, but ${running} is running; downloading it for the next start"
+            # Download only: nothing under the running app changes. A failed
+            # download is retried on the next check and must not stop the
+            # other app's check, so it is tested here. (in_box is a single
+            # command, so testing it hides no failure inside it.)
+            if ! in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
+                -o "Dir::Cache::archives=${launch_cache}" \
+                install --only-upgrade --download-only "${pkg}"; then
+                echo "Downloading ${pkg} ${candidate} failed; retrying on the next check" >&2
+                continue
+            fi
             marker="${state_dir}/offered-${pkg}-${candidate}"
             if [ ! -e "${marker}" ]; then
                 notify "${label} ${candidate} is ready" \
-                    "Quit ${label} (tray > Quit) to install it: it installs on the next daily check, or right away with: systemctl --user start appbox-update"
+                    "It installs the next time ${label} starts: quit it (tray > Quit) and open it again."
                 touch "${marker}"
             fi
         else
             echo "Upgrading ${pkg} ${installed} -> ${candidate}"
             in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade "${pkg}"
+            # A download made while it was open is not needed any more.
+            in_box sudo sh -c "rm -f ${launch_cache}/${pkg}_*.deb"
             rm -f "${state_dir}/offered-${pkg}-"*
         fi
     done
@@ -386,6 +417,7 @@ if ! podman container exists "${box}"; then
 fi
 mkdir -p "${state_dir}"
 install_notify_entry
+app_check_stamp="${state_dir}/last-app-check"
 
 created="$(podman inspect -f '{{.Created.Unix}}' "${box}")"
 age_days=$((($(date +%s) - created) / 86400))
@@ -397,11 +429,25 @@ if [ "${force}" -eq 1 ] || [ "${age_days}" -ge "${max_age_days}" ]; then
         wait_for_network
         rebuild_box
         # A fresh box already has the latest apps, so stop here.
-        [ "${rebuild_skipped}" -eq 1 ] || exit 0
+        if [ "${rebuild_skipped}" -ne 1 ]; then
+            date +%s > "${app_check_stamp}"
+            exit 0
+        fi
     fi
 else
     echo "Box '${box}' is ${age_days} day(s) old; rebuild due at ${max_age_days}."
 fi
 
+# Once a day is enough for the app check; the 15-minute runs are for the
+# rebuild. --force checks now.
+last_check="$(cat "${app_check_stamp}" 2> /dev/null || true)"
+case "${last_check}" in '' | *[!0-9]*) last_check=0 ;; esac
+hours_since=$((($(date +%s) - last_check) / 3600))
+if [ "${force}" -ne 1 ] && [ "${hours_since}" -lt "${app_check_hours}" ]; then
+    echo "Apps were checked for updates ${hours_since} hour(s) ago; next check after ${app_check_hours}."
+    exit 0
+fi
+
 wait_for_network
 upgrade_apps_in_place
+date +%s > "${app_check_stamp}"

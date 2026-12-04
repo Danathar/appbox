@@ -19,9 +19,11 @@ Critical rules:
   that depends on it.
 - Never bake Claude Desktop (or any proprietary app) into the image. It is
   public.
-- An open app is never touched: no rebuild, no upgrade. Init hooks install
-  only and never upgrade; upgrades happen in `host/appbox-update`, only for
-  closed apps listed in `guarded_apps`.
+- An open app's files are never changed: no rebuild, no upgrade. While it
+  is open, `host/appbox-update` only downloads its update; the install happens
+  for a closed app in `host/appbox-update`, or in `scripts/appbox-launch`
+  right before the app starts. Init hooks install only and never upgrade. The
+  launcher always starts the app, whatever its update step did.
 - Never run `host/appbox-update` against the real box without first checking
   yourself that Signal and Claude are not running. Test with the throwaway
   ini method in `docs/working-on-the-repo.md`. As an agent, do not run it at

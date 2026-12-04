@@ -39,6 +39,8 @@ const REAL = [
     'docs/risk-tiers.md',
     'scripts/appbox.sh',
     'scripts/claude-desktop-sync',
+    'scripts/appbox-launch',
+    'scripts/appbox-make-launchers',
     'ContainerFiles/appbox',
     'packages/appbox.packages',
     'host/appbox-update',

@@ -56,7 +56,7 @@ jobs:
         # unit tests rather than linted here.
         run: |
           shellcheck --version
-          git ls-files -z host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync \
+          git ls-files -z host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers \
             'tests/*.sh' 'tests/*.bash' 'tests/*.bats' | xargs -0 shellcheck
 
   unit:

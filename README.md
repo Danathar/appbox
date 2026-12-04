@@ -102,15 +102,15 @@ adds a systemd drop-in pointing at it.
 
 ## How updates reach you
 
-**The rule: an app that is open is never touched.** Not rebuilt, not
-upgraded. Updates wait until you quit it (tray > Quit; closing the window
-leaves it running in the tray, which counts as open). Signal and Claude are
-the "guarded apps", listed in `guarded_apps` at the top of
-`host/appbox-update`.
+**The rule: the files of an app that is open are never changed.** Not
+rebuilt, not upgraded under it. While Signal or Claude is open, its update is
+only downloaded; it is installed the next time you start the app. You never
+have to run a command. (Closing the window leaves an app running in the
+tray, which counts as open: quit it from the tray.) Signal and Claude are the
+"guarded apps", listed in `guarded_apps` at the top of `host/appbox-update`.
 
-The timer fires daily at 04:30 (after Aurora's own 04:00 `uupd` run). On a
-laptop that is asleep at that hour, it fires as soon as the lid opens. Each run
-of `host/appbox-update`:
+The timer fires every 15 minutes, and on a laptop as soon as the lid opens.
+Each run of `host/appbox-update`:
 
 1. **Self-updates:** waits up to about two minutes for the repo's remote to
    answer (right after resume the network is often not up yet), fast-forwards
@@ -119,27 +119,44 @@ of `host/appbox-update`:
    [Managing machines centrally](#managing-machines-centrally).
 2. **Weekly rebuild:** once the box is at least 7 days old, rebuilds it from
    the latest signed image, unless a guarded app is open. A skipped rebuild is
-   retried the next day. A fresh box already has the newest apps, so a run
-   that rebuilds stops here.
-3. **Daily in-place upgrades:** otherwise (box not due yet, or the rebuild
-   was skipped), checks Signal and Claude inside the box for newer versions,
-   upgrades each one that is closed, and leaves each one that is open alone.
+   retried on the next run, so it happens within about 15 minutes of both apps
+   being closed. A fresh box already has the newest apps, so a run that
+   rebuilds stops here.
+3. **Daily app check:** otherwise (box not due yet, or the rebuild was
+   skipped), once every 20 hours, checks Signal and Claude inside the box for
+   newer versions. A closed app is upgraded in place. For an open app the
+   update is downloaded to `/var/cache/appbox/archives` in the box, and
+   nothing else happens until you start the app again.
+
+**Install on launch.** The Signal and Claude launchers run
+`/usr/libexec/appbox/launch` (from `scripts/appbox-launch`) before the app.
+If an update was downloaded for that app, it installs it (a few seconds, with
+an "Installing the Signal update" notification) and then starts the new
+version. It always starts the app in the end: if anything goes wrong (no
+download, apt busy, the install fails) it starts the version already
+installed and tries again next time. It installs nothing while that app is
+already running (a second click on the launcher), and it waits for the
+weekly rebuild instead when the update would also change shared packages
+while the other app is open. Its log is `~/.local/state/appbox/launch.log`.
+The launchers themselves are written at every box start by
+`/usr/libexec/appbox/make-launchers` into `/usr/local/share/applications`,
+with the vendor's file names, and those are what `distrobox.ini` exports.
 
 | Situation                                  | What happens                                                   | Notification                                                        |
 | ------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------- |
-| New Signal or Claude version, app closed   | Upgraded in place on the daily run                             | None (see the journal)                                              |
-| New version, app open                      | Left alone; installed on the first daily run after you quit it | "Signal 8.x is ready" / "Claude 4.x is ready", once per new version |
-| Box is 7+ days old, an app is open         | Rebuild skipped, retried daily                                 | "Weekly apps update is waiting", once                               |
-| Box is 14+ days old, an app is open        | Rebuild still skipped                                          | "apps box is N days old", on every skipped run                      |
+| New Signal or Claude version, app closed   | Upgraded in place by the daily app check                       | None (see the journal)                                              |
+| New version, app open                      | Downloaded; installed by the launcher the next time you start it | "Signal 8.x is ready" / "Claude 4.x is ready", once per new version |
+| You start an app with an update downloaded | Installed, then the new version starts                         | "Installing the Signal update" / "Installing the Claude update"     |
+| Box is 7+ days old, an app is open         | Rebuild skipped, retried every 15 minutes                      | "Weekly apps update is waiting", once                               |
+| Box is 14+ days old, an app is open        | Rebuild still skipped                                          | "apps box is N days old", once a day                                |
 | Rebuild starts / finishes                  | Box rebuilt (about a minute; launchers do not work meanwhile)  | "Updating the apps box", then "apps box updated"                    |
 | Rebuild finished but a launcher is missing | Claude install retried, launcher re-exported                   | Critical notification pointing at the journal                       |
 | Recreating the box fails during a rebuild  | Run fails; the old box may already be deleted                  | Critical notification with the journal and recreate commands        |
 
-**To apply an update right away:** quit the app (tray > Quit), then run
-`systemctl --user start appbox-update`. That runs the same daily logic now: it
-upgrades the closed apps, or does the rebuild if one is due.
-`host/appbox-update --force` rebuilds now regardless of the box's age; it
-still refuses while a guarded app is open.
+**To check right away** instead of waiting for the timer:
+`host/appbox-update --force` rebuilds now regardless of the box's age and
+checks the apps even if they were checked less than 20 hours ago. It still
+refuses to rebuild while a guarded app is open.
 
 The one gap: if you click an app in the second or two between the final
 "is it open?" check and the box being deleted, or during the minute the
