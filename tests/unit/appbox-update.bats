@@ -713,6 +713,16 @@ assert_no_rebuild() {
   [[ "$(calls)" == *"notify-send"* ]]
 }
 
+@test "a checkout without host/appbox.desktop installs nothing and still runs" {
+  box_age_days 1
+  rm -f "$REPO/host/appbox.desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.local/share/applications/appbox.desktop" ]
+  [[ "$output" != *"Could not install"* ]]
+  [[ "$(calls)" != *"kbuildsycoca6"* ]]
+}
+
 @test "a desktop without kbuildsycoca6 still gets the launcher" {
   box_age_days 1
   rm -f "$STUBS/kbuildsycoca6"
