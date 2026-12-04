@@ -129,10 +129,11 @@ Each run of `host/appbox-update`:
    nothing else happens until you start the app again.
 
 A rebuild or app check that fails (offline, a registry or apt error) is
-tried again an hour later, not on every 15-minute run. The updater's apt
-runs in the box and the launcher's install share a lock, so an app started
-while the updater is installing it waits for that ("Finishing an update")
-instead of starting on a half-installed package.
+tried again an hour later, not on every 15-minute run. Updates are always
+downloaded first. A closed app is then installed from that download under a
+lock the launcher also takes, after checking again that the app is still
+closed, so an app started meanwhile waits a few seconds ("Finishing an
+update") instead of starting on a half-installed package.
 
 **Install on launch.** The Signal and Claude launchers run
 `/usr/libexec/appbox/launch` (from `scripts/appbox-launch`) before the app.

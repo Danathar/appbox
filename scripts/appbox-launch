@@ -151,7 +151,8 @@ try_update() {
         fi
         log "finishing an interrupted package install"
         # The log is the user's file: the redirect is meant to run as the user.
-        { sudo -n env DEBIAN_FRONTEND=noninteractive dpkg --configure -a; } >> "${log}" 2>&1 ||
+        # 9>&-: nothing apt starts may keep holding the lock.
+        { sudo -n env DEBIAN_FRONTEND=noninteractive dpkg --configure -a 9>&-; } >> "${log}" 2>&1 ||
             log "could not finish it; the weekly rebuild replaces the box"
     fi
 
@@ -174,7 +175,7 @@ try_update() {
     # --no-download: only the files already downloaded. No timeout: killing
     # dpkg halfway is what leaves a package broken.
     if { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -y -q "${apt_opts[@]}" \
-        --no-download install --only-upgrade "${pkg}"; } >> "${log}" 2>&1; then
+        --no-download install --only-upgrade "${pkg}" 9>&-; } >> "${log}" 2>&1; then
         log "installed ${candidate}"
         clean_cache
     else

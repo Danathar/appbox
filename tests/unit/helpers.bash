@@ -51,7 +51,7 @@ setup_sandbox() {
   # Real tools the scripts (and the stubs) need besides the stubbed ones.
   local tool path
   for tool in bash cat cp sed head tr cut awk date seq mkdir touch rm mktemp grep \
-    basename dirname readlink ln ls; do
+    basename dirname readlink ln ls flock; do
     path=$(command -v "$tool") || {
       echo "test host lacks $tool" >&2
       return 1
@@ -68,7 +68,7 @@ setup_sandbox() {
   export STUB_HOSTNAME="testbox"
   export STUB_BOX_EXISTS=1 STUB_BOX_PID="$$" STUB_APP_PID="$$" STUB_OTHER_PID="$NO_SUCH_PID"
   export STUB_RUNNING="" STUB_RUNNING_ELSEWHERE=""
-  unset STUB_RUNNING_AFTER_PULL
+  unset STUB_RUNNING_AFTER_PULL STUB_RUNNING_AFTER_SLEEP
   export STUB_BOX_ID="0123456789abcdef0123456789abcdef"
   export STUB_DIGEST="sha256:1111111111111111111111111111111111111111111111111111111111111111"
   export STUB_GIT_PULL=current
@@ -211,13 +211,18 @@ esac
 S
   # pgrep -x 'name1|name2': prints a pid for each named app that is running.
   # Apps in STUB_RUNNING_AFTER_PULL (when set) replace STUB_RUNNING once the
-  # podman stub has seen a pull, to fake an app opened during the pull.
+  # podman stub has seen a pull, to fake an app opened during the pull, and
+  # those in STUB_RUNNING_AFTER_SLEEP once the sleep stub has run, to fake an
+  # app opened while a closed app's install waited for the lock.
   cat >"$STUBS/pgrep" <<'S'
 #!/usr/bin/env bash
 echo "pgrep $*" >>"$STUB_CALLS"
 running="$STUB_RUNNING"
 if [ -f "$STUB_STATE/pulled" ] && [ -n "${STUB_RUNNING_AFTER_PULL+x}" ]; then
   running="$STUB_RUNNING_AFTER_PULL"
+fi
+if [ -f "$STUB_STATE/slept" ] && [ -n "${STUB_RUNNING_AFTER_SLEEP+x}" ]; then
+  running="$STUB_RUNNING_AFTER_SLEEP"
 fi
 found=1
 IFS='|' read -ra names <<<"${*: -1}"
@@ -250,8 +255,6 @@ case "$1" in
   enter)
     box="$2"
     shift 3
-    # flock -w SECONDS LOCK CMD...: the apt lock shared with the launcher.
-    [ "$1" = flock ] && shift 4
     [ "$1" = sudo ] && shift
     pkg="${*: -1}"
     case "$1" in
@@ -343,6 +346,7 @@ S
   cat >"$STUBS/sleep" <<'S'
 #!/usr/bin/env bash
 echo "sleep $*" >>"$STUB_CALLS"
+: >"$STUB_STATE/slept"
 S
   # Plasma's icon and application caches, refreshed after a rebuild.
   # STUB_DESKTOP_FAIL=1 makes both fail, as with no session bus.

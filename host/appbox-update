@@ -42,9 +42,9 @@ state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/appbox"
 # every `apt-get update`. Created by scripts/appbox.sh; made here too for a
 # box from an older image.
 launch_cache=/var/cache/appbox/archives
-# Taken around every apt run in the box. The launcher (scripts/appbox-launch)
-# takes the same lock (the box shares $HOME), so an app never starts while
-# this script is still installing it.
+# Held while a closed app is installed. The launcher (scripts/appbox-launch)
+# takes the same lock (the box shares $HOME) before it starts an app, so an
+# app never starts while this script is installing it.
 apt_lock="${state_dir}/launch.lock"
 
 # Pacing. The timer runs every 15 minutes, so that the rebuild runs soon after
@@ -240,11 +240,6 @@ in_box() {
     distrobox enter "${box}" -- "$@" < /dev/null
 }
 
-# The same, holding the apt lock shared with the launcher (see apt_lock).
-in_box_locked() {
-    in_box flock -w 600 "${apt_lock}" "$@"
-}
-
 # Remove the downloads in the box's cache that are installed now; a download
 # for a version not installed yet (the other app's pending update) stays.
 # The same rule as clean_cache in scripts/appbox-launch: apt names the files
@@ -413,13 +408,59 @@ launches_through_launch() {
         "${XDG_DATA_HOME:-${HOME}/.local/share}/applications/${box}-"*.desktop
 }
 
+# Say once per version that an open app's update is downloaded.
+offer_update() {
+    local pkg="$1" candidate="$2" label marker
+    label="$(app_label "${pkg}")"
+    marker="${state_dir}/offered-${pkg}-${candidate}"
+    [ -e "${marker}" ] && return 0
+    if launches_through_launch "${pkg}"; then
+        notify "${label} ${candidate} is ready" \
+            "It installs the next time ${label} starts: quit it (tray > Quit) and open it again."
+    else
+        notify "${label} ${candidate} is ready" \
+            "It installs on the daily check after ${label} is closed (tray > Quit)."
+    fi
+    touch "${marker}"
+}
+
+# Install a closed app's downloaded update, holding the lock the launcher
+# takes before it starts an app, and checking again under it that the app is
+# still closed: so the app is never started while it is being installed.
+# Every command run under the lock gets its descriptor closed (8>&-), so
+# nothing started here (podman's conmon, a package's daemon) keeps holding it.
+install_closed_app() {
+    local pkg="$1" installed="$2" candidate="$3" running
+    exec 8>> "${apt_lock}"
+    if ! flock -w 600 8; then
+        exec 8>&-
+        echo "Could not get ${apt_lock}; ${pkg} ${candidate} waits for the next check" >&2
+        return 0
+    fi
+    # The launcher starts its app right after it lets go of the lock; give a
+    # click that just let go time for the app to show up.
+    sleep 2
+    if running="$(app_running_in_box "${pkg}" 8>&-)"; then
+        echo "${running} started meanwhile; ${pkg} ${candidate} waits for the next start"
+        exec 8>&-
+        offer_update "${pkg}" "${candidate}"
+        return 0
+    fi
+    echo "Upgrading ${pkg} ${installed} -> ${candidate}"
+    in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
+        -o "Dir::Cache::archives=${launch_cache}" --no-download install --only-upgrade "${pkg}" 8>&-
+    in_box sudo sh -c "${clean_cache_sh}" sh "${launch_cache}" 8>&-
+    exec 8>&-
+    rm -f "${state_dir}/offered-${pkg}-"*
+}
+
 # Upgrade each guarded app inside the box while it is closed. For an open app,
 # only download the update, for its launcher to install on the next start,
 # and say so once per new version.
 upgrade_apps_in_place() {
-    local pkg installed candidate running marker label
+    local pkg installed candidate running
     echo "Checking for app updates in '${box}'"
-    in_box_locked sudo apt-get -qq -o Acquire::Retries=2 update
+    in_box sudo apt-get -qq -o Acquire::Retries=2 update
     in_box sudo mkdir -p "${launch_cache}/partial"
     for pkg in ${guarded_apps}; do
         # shellcheck disable=SC2016 # ${Version} is a dpkg-query field, not a shell variable
@@ -429,37 +470,22 @@ upgrade_apps_in_place() {
             echo "${pkg} ${installed} is up to date"
             continue
         fi
-        label="$(app_label "${pkg}")"
+        # Download first, open or closed: that changes nothing installed, so
+        # it needs no lock, and a slow download never holds up a launch. A
+        # failed download is retried on the next check and must not stop the
+        # other app's check, so it is tested here. (in_box is a single
+        # command, so testing it hides no failure inside it.)
+        if ! in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
+            -o "Dir::Cache::archives=${launch_cache}" \
+            install --only-upgrade --download-only "${pkg}"; then
+            echo "Downloading ${pkg} ${candidate} failed; retrying on the next check" >&2
+            continue
+        fi
         if running="$(app_running_in_box "${pkg}")"; then
-            echo "${pkg} ${candidate} is available, but ${running} is running; downloading it for the next start"
-            # Download only: nothing under the running app changes. A failed
-            # download is retried on the next check and must not stop the
-            # other app's check, so it is tested here. (in_box is a single
-            # command, so testing it hides no failure inside it.)
-            if ! in_box_locked sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
-                -o "Dir::Cache::archives=${launch_cache}" \
-                install --only-upgrade --download-only "${pkg}"; then
-                echo "Downloading ${pkg} ${candidate} failed; retrying on the next check" >&2
-                continue
-            fi
-            marker="${state_dir}/offered-${pkg}-${candidate}"
-            if [ ! -e "${marker}" ]; then
-                if launches_through_launch "${pkg}"; then
-                    notify "${label} ${candidate} is ready" \
-                        "It installs the next time ${label} starts: quit it (tray > Quit) and open it again."
-                else
-                    notify "${label} ${candidate} is ready" \
-                        "It installs on the daily check after ${label} is closed (tray > Quit)."
-                fi
-                touch "${marker}"
-            fi
+            echo "${pkg} ${candidate} is downloaded, but ${running} is running; it waits for the next start"
+            offer_update "${pkg}" "${candidate}"
         else
-            echo "Upgrading ${pkg} ${installed} -> ${candidate}"
-            # From the cache, so a download made while it was open is used.
-            in_box_locked sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
-                -o "Dir::Cache::archives=${launch_cache}" install --only-upgrade "${pkg}"
-            in_box_locked sudo sh -c "${clean_cache_sh}" sh "${launch_cache}"
-            rm -f "${state_dir}/offered-${pkg}-"*
+            install_closed_app "${pkg}" "${installed}" "${candidate}"
         fi
     done
 }
