@@ -250,6 +250,8 @@ case "$1" in
   enter)
     box="$2"
     shift 3
+    # flock -w SECONDS LOCK CMD...: the apt lock shared with the launcher.
+    [ "$1" = flock ] && shift 4
     [ "$1" = sudo ] && shift
     pkg="${*: -1}"
     case "$1" in

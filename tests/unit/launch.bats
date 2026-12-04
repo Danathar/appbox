@@ -146,16 +146,24 @@ launch() { run "$LAUNCH" "$@"; }
   [[ "$(calls)" != *"sudo"* ]]
 }
 
-@test "a launch that cannot get the lock starts without updating" {
+@test "a launch that cannot get the lock says so, then starts without updating" {
   pending signal-desktop 7.1.0
   mkdir -p "$HOME/.local/state/appbox"
+  # Held as host/appbox-update holds it around its apt runs in the box.
   exec 8>>"$HOME/.local/state/appbox/launch.lock"
   flock 8
   launch signal-desktop -- app
   flock -u 8
-  [[ "$(calls)" == *"app-started"* ]]
+  [[ "$(calls)" == *"Finishing an update Signal opens when it is done."* ]]
+  [ "$(line_of 'Finishing an update')" -lt "$(line_of 'app-started')" ]
   [[ "$(calls)" != *"sudo"* ]]
-  grep -q "another launch held the lock too long" "$LOG"
+  grep -q "an update held the lock too long" "$LOG"
+}
+
+@test "a free lock starts the update without a waiting notice" {
+  pending signal-desktop 7.1.0
+  launch signal-desktop -- app
+  [[ "$(calls)" != *"Finishing an update"* ]]
 }
 
 @test "an unreadable state directory does not stop the app" {
@@ -186,6 +194,17 @@ launch() { run "$LAUNCH" "$@"; }
   [ -z "$(ls "$CACHE"/*.deb 2> /dev/null)" ]
 }
 
+@test "after an install, installed dependencies go and the other app's pending download stays" {
+  pending signal-desktop 7.1.0
+  : >"$CACHE/claude-desktop_1.1.0_amd64.deb"
+  : >"$CACHE/libfoo_1%3a2.0_amd64.deb"
+  echo 1:2.0 >"$STATE/installed/libfoo"
+  launch signal-desktop -- app
+  [ ! -e "$CACHE/signal-desktop_7.1.0_amd64.deb" ]
+  [ ! -e "$CACHE/libfoo_1%3a2.0_amd64.deb" ]
+  [ -e "$CACHE/claude-desktop_1.1.0_amd64.deb" ]
+}
+
 @test "the install shows a notification that names appbox's launcher" {
   pending claude-desktop 1.1.0
   launch claude-desktop -- app
@@ -198,6 +217,23 @@ launch() { run "$LAUNCH" "$@"; }
   [[ "$(calls)" == *"app-started"* ]]
   [[ "$(calls)" != *"sudo"* ]]
   [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+}
+
+@test "an older download than the candidate is not installed" {
+  pending signal-desktop 7.1.0
+  echo 7.2.0 >"$STATE/candidate/signal-desktop"
+  launch signal-desktop -- app
+  [[ "$(calls)" != *"sudo"* ]]
+  [[ "$(calls)" != *"Installing"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+  [[ "$(calls)" == *"app-started"* ]]
+}
+
+@test "a candidate with an epoch matches apt's file name for it" {
+  pending signal-desktop "1%3a7.1.0"
+  echo "1:7.1.0" >"$STATE/candidate/signal-desktop"
+  launch signal-desktop -- app
+  [ "$(cat "$STATE/installed/signal-desktop")" = "1:7.1.0" ]
 }
 
 @test "a failed install still starts the installed version" {
@@ -225,6 +261,16 @@ launch() { run "$LAUNCH" "$@"; }
   export STUB_AUDIT="The following packages are only half configured"
   launch signal-desktop -- app
   [ "$(line_of 'dpkg --configure -a')" -lt "$(line_of 'no-download install')" ]
+  [[ "$(calls)" == *"app-started"* ]]
+}
+
+@test "an interrupted install is left alone while the other app runs" {
+  pending signal-desktop 7.1.0
+  export STUB_AUDIT="The following packages are only half configured" STUB_RUNNING="claude-desktop"
+  launch signal-desktop -- app
+  [[ "$(calls)" != *"--configure"* ]]
+  [[ "$(calls)" != *"sudo"* ]]
+  grep -q "dpkg has an interrupted install to finish, but claude-desktop is running; starting 7.0.0" "$LOG"
   [[ "$(calls)" == *"app-started"* ]]
 }
 

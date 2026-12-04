@@ -112,10 +112,10 @@ tray, which counts as open: quit it from the tray.) Signal and Claude are the
 The timer fires every 15 minutes, and on a laptop as soon as the lid opens.
 Each run of `host/appbox-update`:
 
-1. **Self-updates:** waits up to about two minutes for the repo's remote to
-   answer (right after resume the network is often not up yet), fast-forwards
-   the repo checkout and, if that brought in changes, re-runs the new version
-   of itself. See
+1. **Self-updates,** at most once an hour: waits up to about two minutes for
+   the repo's remote to answer (right after resume the network is often not
+   up yet), fast-forwards the repo checkout and, if that brought in changes,
+   re-runs the new version of itself. See
    [Managing machines centrally](#managing-machines-centrally).
 2. **Weekly rebuild:** once the box is at least 7 days old, rebuilds it from
    the latest signed image, unless a guarded app is open. A skipped rebuild is
@@ -127,6 +127,12 @@ Each run of `host/appbox-update`:
    newer versions. A closed app is upgraded in place. For an open app the
    update is downloaded to `/var/cache/appbox/archives` in the box, and
    nothing else happens until you start the app again.
+
+A rebuild or app check that fails (offline, a registry or apt error) is
+tried again an hour later, not on every 15-minute run. The updater's apt
+runs in the box and the launcher's install share a lock, so an app started
+while the updater is installing it waits for that ("Finishing an update")
+instead of starting on a half-installed package.
 
 **Install on launch.** The Signal and Claude launchers run
 `/usr/libexec/appbox/launch` (from `scripts/appbox-launch`) before the app.
@@ -154,9 +160,10 @@ with the vendor's file names, and those are what `distrobox.ini` exports.
 | Recreating the box fails during a rebuild  | Run fails; the old box may already be deleted                  | Critical notification with the journal and recreate commands        |
 
 **To check right away** instead of waiting for the timer:
-`host/appbox-update --force` rebuilds now regardless of the box's age and
-checks the apps even if they were checked less than 20 hours ago. It still
-refuses to rebuild while a guarded app is open.
+`host/appbox-update --force` rebuilds now regardless of the box's age,
+self-updates, and checks the apps even if they were checked less than 20
+hours ago or the last attempt failed. It still refuses to rebuild while a
+guarded app is open.
 
 The one gap: if you click an app in the second or two between the final
 "is it open?" check and the box being deleted, or during the minute the
@@ -193,8 +200,8 @@ pushed, not on the machines:
 
 - **The image** is rebuilt daily by CI and picked up by each machine's next
   recreate.
-- **The update script, units, and `distrobox.ini`** reach each machine on its
-  next timer run, because the script fast-forwards its checkout first.
+- **The update script, units, and `distrobox.ini`** reach each machine within
+  about an hour, because the script fast-forwards its checkout first.
   The script first waits up to about two minutes for the remote to answer, so
   a laptop that has just woken up does not skip its update. A pull that still
   fails (offline, local edits, diverged history) is logged and the run
