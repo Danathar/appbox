@@ -146,18 +146,19 @@ launch() { run "$LAUNCH" "$@"; }
   [[ "$(calls)" != *"sudo"* ]]
 }
 
-@test "a launch that cannot get the lock says so, then starts without updating" {
+@test "a launch waits beyond the lock timeout until the installation releases it" {
   pending signal-desktop 7.1.0
   mkdir -p "$HOME/.local/state/appbox"
   # Held as host/appbox-update holds it around its apt runs in the box.
   exec 8>>"$HOME/.local/state/appbox/launch.lock"
   flock 8
-  launch signal-desktop -- app
-  flock -u 8
+  (sleep 2; echo "lock-released" >>"$CALLS"; flock -u 8) &
+  local holder=$!
+  launch signal-desktop -- app 8>&-
+  wait "$holder"
   [[ "$(calls)" == *"Finishing an update Signal opens when it is done."* ]]
-  [ "$(line_of 'Finishing an update')" -lt "$(line_of 'app-started')" ]
-  [[ "$(calls)" != *"sudo"* ]]
-  grep -q "an update held the lock too long" "$LOG"
+  [ "$(line_of 'lock-released')" -lt "$(line_of 'app-started')" ]
+  grep -q "an update has held the lock a long time" "$LOG"
 }
 
 @test "a free lock starts the update without a waiting notice" {

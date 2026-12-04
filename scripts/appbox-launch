@@ -8,10 +8,9 @@
 # /usr/local/share/applications, so it runs every time the app is started from
 # the desktop. Installed at /usr/libexec/appbox/launch.
 #
-# The one rule: COMMAND always runs. Every update step happens in a subshell,
-# and any failure there (no pending download, apt busy, a broken package
-# state, a bug in this script) only means the version already installed
-# starts. The update is retried on the next start.
+# Update failures leave the installed version to start and retry next time.
+# An active installation must finish first, even if it takes a long time:
+# starting during it could run the app with partially replaced files.
 #
 # It never changes files under a running app:
 #   - nothing is installed while PACKAGE itself is running in this box (a second
@@ -114,8 +113,9 @@ try_update() {
     if ! flock -n 9; then
         notify "Finishing an update" "$(app_label "${pkg}") opens when it is done."
         if ! flock -w "${APPBOX_LAUNCH_LOCK_WAIT:-120}" 9; then
-            log "an update held the lock too long; starting without updating"
-            return 0
+            log "an update has held the lock a long time; still waiting for it"
+            notify "Still finishing an update" "$(app_label "${pkg}") opens when it is done."
+            flock 9 || return 0
         fi
     fi
 

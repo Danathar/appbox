@@ -139,9 +139,10 @@ update") instead of starting on a half-installed package.
 `/usr/libexec/appbox/launch` (from `scripts/appbox-launch`) before the app.
 If an update was downloaded for that app, it installs it (a few seconds, with
 an "Installing the Signal update" notification) and then starts the new
-version. It always starts the app in the end: if anything goes wrong (no
-download, apt busy, the install fails) it starts the version already
-installed and tries again next time. It installs nothing while that app is
+version. If anything goes wrong (no download, apt busy, the install fails) it
+starts the version already installed and tries again next time. If another
+installation holds the lock, it waits for that installation to finish, even
+if it hangs; starting sooner could run a partially installed app. It installs nothing while that app is
 already running (a second click on the launcher), and it waits for the
 weekly rebuild instead when the update would also change shared packages
 while the other app is open. Its log is `~/.local/state/appbox/launch.log`.
