@@ -99,6 +99,45 @@ Rules that follow from it:
   different image reference or key.
 - `rpm-ostree` package layering on any host.
 
+### 1.3 Why the Bash guard may refuse a command
+
+The Bash hook checks commands before an AI assistant runs them. It also
+checks commands inside a compound command or wrapper, rather than trusting
+an allowed command at the beginning. Examples below describe refusal cases,
+not a promise that every use of these features is blocked.
+
+- **Plain file reads:** `git diff --no-index`, or a diff with file operands
+  rather than revisions, can print files outside the checkout.
+- **Writing through Git:** `git log -p --output=...` can write a patch to a
+  file. `git blame --contents` can read a file instead of repository content.
+- **Named repository:** `--git-dir` can point Git at a different repository.
+- **Configuration override:** `safe.bareRepository` and `--config-env`
+  can change Git's safety settings or supply configuration from the environment.
+- **Configuration reach:** `XDG_CONFIG_HOME` and shell assignments made by
+  `printf -v`, `mapfile`, arithmetic or `getopts` can change the configuration
+  Git sees before a later command.
+- **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,
+  `--ignore-environment` and `exec -c` can remove `GIT_CONFIG` environment
+  settings that enforce safe Git behavior.
+- **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
+- **Directory change:** `pushd` and `env -C` can move a later command outside
+  the checkout, changing which files or repository it reaches.
+- **Shell expansion:** command substitution, backticks and some brace forms
+  can construct an unsafe operand or option at runtime.
+- **Name spelling:** shell forms such as extglob can hide the name of a
+  command or path from a simple text check.
+- **Comments:** an apostrophe inside a shell comment does not quote away a
+  later command; the guard checks that command too.
+- **Here-document:** a here-document such as `<<'EOF'` can contain text that
+  looks like shell syntax; the guard must distinguish its body from commands.
+- **Unlisted program:** a program such as `setarch` can run another command
+  even when it is not itself on the usual allow list.
+
+The shared refusal tests record known gaps: ordinary brace expansion of
+operands, tilde operands, and input or output redirections are not all
+refused. The hook is a mistake-catching aid, not a sandbox; follow the
+agent rules even when a command passes it.
+
 ## 2. Secrets
 
 Agents never read, print, log, commit, paste or send to a model:
