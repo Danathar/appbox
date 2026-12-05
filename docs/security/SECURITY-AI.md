@@ -120,29 +120,40 @@ features is blocked.
 - **Named repository:** `--git-dir` can point Git at a different repository.
 - **Configuration override:** `safe.bareRepository` and `--config-env`
   can change Git's safety settings or supply configuration from the environment.
-- **Configuration reach:** `XDG_CONFIG_HOME` and shell assignments made by
-  `printf -v`, `mapfile`, arithmetic or `getopts` can change the configuration
-  Git sees before a later command.
+- **Configuration reach:** assigning `HOME`, `XDG_CONFIG_HOME` or `PATH` is
+  refused, because they pick Git's global configuration and the program that
+  runs as `git`. This covers a prefix such as `PATH=... git log`, a statement
+  of its own, `env`, `export`, `declare`, `typeset`, `local`, `readonly`,
+  `read`, `mapfile`, `readarray`, `printf -v`, a `for` or `select` loop
+  variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`.
+  Overwriting the `GIT_CONFIG_*` settings variables is refused too.
 - **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,
   `--ignore-environment` and `exec -c` can remove `GIT_CONFIG` environment
   settings that enforce safe Git behavior.
 - **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
-- **Directory change:** `pushd` and `env -C` can move a later command outside
-  the checkout, changing which files or repository it reaches.
+- **Directory change:** `git`, `node`, `bats` or `actionlint` is refused in a
+  command line where `cd`, `pushd` or `popd` may leave the checkout, as in
+  `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
+  are not refused for this. Moving a diff out with `env -C`, as in
+  `env -C /tmp git diff -- x .env`, is refused too.
 - **Shell expansion:** commands inside a substitution or backticks are
   checked, and a secret file named beside one is still refused. `$'...'`
   quoting is decoded. A command name built with braces that can expand to a
   checked command, such as `{git,}`, is refused: spell the name out. A
   substitution that only builds an operand or option is not refused for that
   alone.
-- **Name spelling:** shell forms such as extglob can hide the name of a
-  command or path from a simple text check.
+- **Name spelling:** a command name spelled with wildcards (`/usr/bin/g?t`),
+  extglob patterns or `$'...'` quoting is read as the command the shell could
+  run, so a use refused for `git` is refused under these spellings too.
 - **Comments:** an apostrophe inside a shell comment does not quote away a
   later command; the guard checks that command too.
-- **Here-document:** a here-document such as `<<'EOF'` can contain text that
-  looks like shell syntax; the guard must distinguish its body from commands.
-- **Unlisted program:** a program such as `setarch` can run another command
-  even when it is not itself on the usual allow list.
+- **Here-document:** a risky command is refused when it follows a
+  here-document, even one such as `<<'EOF'` whose body holds a stray
+  apostrophe, or sits in a substitution inside an unquoted body, such as
+  `$(git log --output=x)`.
+- **Unlisted program:** a checked command run behind a program the guard does
+  not list is still checked, so `setarch x86_64 git diff --no-index
+  /dev/null .env` is refused.
 
 The shared refusal tests record known gaps: ordinary brace expansion of
 operands, tilde operands, and input or output redirections are not all
