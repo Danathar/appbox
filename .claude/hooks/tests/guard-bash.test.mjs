@@ -230,6 +230,11 @@ const allowed = [
     'ssh-keygen -y -f ~/.ssh/id_ed25519',
     'git commit -s -m "Block distrobox rm apps and podman rm apps"',
     'podman ps -aq --filter name=appbox-e2e | xargs -r podman inspect',
+    // a substitution in a diff operand, and a variable outside git diff
+    'git diff $(git merge-base HEAD origin/main) README.md',
+    "git diff -G'end$' README.md",
+    'git log "$HOME_DIR"',
+    'git commit -m "$msg"',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
@@ -627,6 +632,17 @@ const blocked = [
     ['git diff -- ~other/.bashrc README.md', /names a file under the home folder/],
     ['git diff -- "$HOME" README.md', /names a file under the home folder/],
     ['git commit --file="$HOME/message"', /names a file under the home folder/],
+    ['git diff -- ${HOME:-/x}/.bashrc README.md', /names a file under the home folder/],
+    ['git diff -- ${HOME%/}/.bashrc README.md', /names a file under the home folder/],
+    // any other variable in a git diff operand can name a path outside too
+    ['git diff -- "$PWD/../x" README.md', /holds a variable/],
+    ['git diff -- ${PWD}/../x README.md', /holds a variable/],
+    ['git diff -- $OLDPWD/x README.md', /holds a variable/],
+    ['h=$HOME; git diff -- $h/.bashrc README.md', /holds a variable/],
+    ['git diff -- README.md "a$X"', /holds a variable/],
+    ['git diff -- "$HOME_DIR/x" README.md', /holds a variable/],
+    ['git diff -- "${!h}" README.md', /holds a variable/],
+    ['git diff -- "$1" README.md', /^Blocked: `git diff \.\.\. \$1` holds a variable this hook cannot read; it can name a path outside this checkout, which git diff prints as a plain file\. Write the path or revision out\./],
     ['git diff -- ~/.bashrc README.md', /^Blocked: `git \.\.\. ~\/\.bashrc` names a file under the home folder, outside this checkout; the shell expands it before git runs, and git reads a file outside a repository as a plain file\. Name files inside the checkout\./],
     // systemd-run, flatpak-spawn and bwrap start their command in a folder and
     // environment of their own, whatever options they are given

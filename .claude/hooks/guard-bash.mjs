@@ -147,6 +147,9 @@
 //   - A git operand that starts with the home folder (`~`, `$HOME`, `${HOME}`,
 //     also as the value of a long option): the shell expands it before git
 //     runs, and git reads a file outside a repository as a plain file.
+//   - A git diff operand holding any other variable (`$PWD/../x`, `$h/x`),
+//     which can name such a file. A `$(...)` substitution is not refused for
+//     this.
 //   node
 //   - `node --test` with options outside the test-runner allowlist, and node
 //     with NODE_OPTIONS or another NODE_* variable set.
@@ -574,7 +577,12 @@ export function leavesCheckout(words, cdpath) {
 // (also as the value of a long option, `--file=$HOME/x`). Any word starting with
 // `~` counts: bash expands `~name` to that user's home folder and `~-` to the
 // previous folder.
-const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?(?:\/|$)|~)/;
+// `${HOME:-x}` and `${HOME%/}` expand to it too; `$HOME_DIR` is another variable.
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME(?![A-Za-z0-9_])|~)/;
+
+// A parameter expansion in a word (`$PWD`, `${X}`, `$1`, `$@`), not a `$(...)`
+// substitution or a lone `$`.
+const PARAMETER_EXPANSION = /\$[A-Za-z_{0-9@*#?!$-]/;
 
 function checkGit(args, inlineEnv = {}, exported = {}) {
     let i = 0;
@@ -652,6 +660,16 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
     if (['diff', 'show', 'log', 'blame', 'grep', 'cat-file'].includes(sub)) {
         const secret = rest.map((a) => secretIn(a.replace(/^[^:]*:/, ''))).find((s) => s !== undefined);
         if (secret !== undefined) return block(`Blocked: \`git ${sub}\` would print the secret file ${secret}.`);
+    }
+    if (sub === 'diff') {
+        // Home folder operands are left to the refusal in checkSegment().
+        const variable = rest.find((a) => PARAMETER_EXPANSION.test(a) && !HOME_OPERAND.test(a));
+        if (variable !== undefined) {
+            return block(
+                `Blocked: \`git diff ... ${variable}\` holds a variable this hook cannot read; it can name a path outside ` +
+                    'this checkout, which git diff prints as a plain file. Write the path or revision out.'
+            );
+        }
     }
     if (sub === 'push') return checkGitPush(rest);
     if (sub === 'reset' && rest.some((a) => /^--ha(?:rd?)?$/.test(a))) {

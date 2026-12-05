@@ -150,6 +150,10 @@ features is blocked.
 - **Home folder operand:** a `git` operand that starts with `~`, `$HOME` or
   `${HOME}`, such as `git diff -- "$HOME/.bashrc" README.md`, is refused: Git
   reads a file outside the repository as a plain file.
+- **Variable in a diff operand:** a `git diff` operand holding any other
+  variable, such as `$PWD/../x` or `"$base"...HEAD`, is refused: the guard
+  cannot read where it points. Write the path or revision out. An operand
+  produced by a `$(...)` substitution is not refused for this.
 - **Shell expansion:** commands inside a substitution or backticks are
   checked, and a secret file named beside one is still refused. `$'...'`
   quoting is decoded. A command name built with braces that can expand to a
