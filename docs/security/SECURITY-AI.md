@@ -294,5 +294,5 @@ gate matters:
 
 Stop and ask the owner, or open the pull request with the question in its
 body and add `hold` so it waits for the owner. A paused task costs a
-message. A bad push to `main` runs on every enrolled machine the next
-morning.
+message. A bad push to `main` runs on each awake enrolled machine within
+about an hour after the new timer is loaded.

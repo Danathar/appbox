@@ -11,9 +11,10 @@
 #     time one is skipped, and once a day once the box is twice that age.
 #   - Otherwise (box not due yet, or the rebuild was skipped), once a day,
 #     checks each guarded app for an update. A closed app is upgraded in
-#     place. For an open app the update is only downloaded, into
-#     /var/cache/appbox/archives in the box; the app's launcher
-#     (/usr/libexec/appbox/launch) installs it the next time the app starts.
+#     place. For an open app the update is staged in /var/cache/appbox/downloads
+#     and linked into /var/cache/appbox/archives in the box. Once exported,
+#     the new launcher installs it on the next start; until then the daily
+#     check installs it after the app is closed.
 #
 # Each run first fast-forwards the repo checkout this script lives in, so
 # changes pushed to the repo (this script, distrobox.ini, hosts/*.env) reach

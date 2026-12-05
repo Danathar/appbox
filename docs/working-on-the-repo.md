@@ -2,8 +2,8 @@
 
 Read this before changing the repo from any machine. The short version:
 **`main` is live.** Every enrolled machine fast-forwards its checkout to
-`main` on its next timer run (nightly, or when a laptop wakes up) and runs
-what it finds. There is no staging step.
+`main` within about an hour while awake (or when a laptop wakes up) and runs
+what it finds, once the new timer is loaded. There is no staging step.
 
 ## What a push does
 
@@ -113,8 +113,9 @@ hand: `git -C ~/claude/appbox fetch && git -C ~/claude/appbox reset --hard origi
   away, point `image=` at an older dated tag (`ghcr.io/danathar/appbox:YYYYMMDD`)
   in that machine's ini, quit the apps, and run `host/appbox-update --force`.
 - **Bad app version:** an older image doesn't pin Signal or Claude, because
-  the daily run upgrades them in place from the vendor repos. To hold one
-  back on a machine, downgrade it and hold it in the box
+  the daily check upgrades closed apps from the vendor repos, and the new
+  launcher can install a downloaded update at app start once exported. To hold
+  one back on a machine, downgrade it and hold it in the box
   (`sudo apt-get install --allow-downgrades <pkg>=<version>`, then
   `sudo apt-mark hold <pkg>`). The hold lasts until the next rebuild. Signal
   can't be downgraded below the version that last wrote its database.

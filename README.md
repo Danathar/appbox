@@ -104,7 +104,7 @@ adds a systemd drop-in pointing at it.
 
 **The rule: the files of an app that is open are never changed.** Not
 rebuilt, not upgraded under it. While Signal or Claude is open, its update is
-only downloaded; it is installed the next time you start the app. You never
+only downloaded; it is installed after the app is closed. You never
 have to run a command. (Closing the window leaves an app running in the
 tray, which counts as open: quit it from the tray.) Signal and Claude are the
 "guarded apps", listed in `guarded_apps` at the top of `host/appbox-update`.
@@ -125,8 +125,8 @@ Each run of `host/appbox-update`:
 3. **Daily app check:** otherwise (box not due yet, or the rebuild was
    skipped), once every 20 hours, checks Signal and Claude inside the box for
    newer versions. A closed app is upgraded in place. For an open app the
-   update is downloaded to `/var/cache/appbox/archives` in the box, and
-   nothing else happens until you start the app again.
+   update is staged in `/var/cache/appbox/downloads` and published to
+   `/var/cache/appbox/archives` in the box for a later install.
 
 A rebuild or app check that fails (offline, a registry or apt error) is
 tried again an hour later, not on every 15-minute run. Updates are always
@@ -137,7 +137,8 @@ lock the launcher also takes, after checking again that the app is still
 closed, so an app started meanwhile waits a few seconds ("Finishing an
 update") instead of starting on a half-installed package.
 
-**Install on launch.** The Signal and Claude launchers run
+**Install on launch (after the launcher export follow-up).** The generated
+Signal and Claude launchers run
 `/usr/libexec/appbox/launch` (from `scripts/appbox-launch`) before the app.
 If an update was downloaded for that app, it installs it (a few seconds, with
 an "Installing the Signal update" notification) and then starts the new
@@ -150,13 +151,16 @@ weekly rebuild instead when the update would also change shared packages
 while the other app is open. Its log is `~/.local/state/appbox/launch.log`.
 The launchers themselves are written at every box start by
 `/usr/libexec/appbox/make-launchers` into `/usr/local/share/applications`,
-with the vendor's file names, and those are what `distrobox.ini` exports.
+with the vendor's file names. A follow-up must change `distrobox.ini` to
+export them after the new image is built. Until then, the vendor launchers
+are exported, and a downloaded update installs on the daily check after the
+app is closed. The ready notification says which path applies.
 
 | Situation                                  | What happens                                                   | Notification                                                        |
 | ------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------- |
 | New Signal or Claude version, app closed   | Upgraded in place by the daily app check                       | None (see the journal)                                              |
-| New version, app open                      | Downloaded; installed by the launcher the next time you start it | "Signal 8.x is ready" / "Claude 4.x is ready", once per new version |
-| You start an app with an update downloaded | Installed, then the new version starts                         | "Installing the Signal update" / "Installing the Claude update"     |
+| New version, app open                      | Downloaded; installed on the daily check after closing, or on the next start once the new launchers are exported | "Signal 8.x is ready" / "Claude 4.x is ready", once per new version |
+| You start an app with an update downloaded (after launcher export) | Installed, then the new version starts                  | "Installing the Signal update" / "Installing the Claude update"     |
 | Box is 7+ days old, an app is open         | Rebuild skipped, retried every 15 minutes                      | "Weekly apps update is waiting", once                               |
 | Box is 14+ days old, an app is open        | Rebuild still skipped                                          | "apps box is N days old", once a day                                |
 | Rebuild starts / finishes                  | Box rebuilt (about a minute; launchers do not work meanwhile)  | "Updating the apps box", then "apps box updated"                    |

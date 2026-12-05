@@ -24,13 +24,13 @@ Two halves that ship from the same repository:
    image once it is 7 days old and no guarded app is open, and once a day
    upgrades Signal and Claude in place inside the box. **An open app's files
    are never changed**: no rebuild, no upgrade. For an open app the update is
-   only downloaded, and the app's launcher (`scripts/appbox-launch`, installed
-   as `/usr/libexec/appbox/launch`) installs it right before the app's next
-   start.
+   only downloaded. Once the generated launchers are exported in a follow-up,
+   `/usr/libexec/appbox/launch` installs it before the next start; until then,
+   the daily check installs it after the app is closed.
 
 **`main` is live.** Every enrolled machine pulls `main` on its next timer run
-(nightly, or when a laptop wakes) and runs what it finds. There is no staging
-step. A merge to `main` is a deploy to every machine. That is the reason for
+(within about an hour while awake, or when a laptop wakes) and runs what it
+finds, once the new timer is loaded. There is no staging step. A merge to `main` is a deploy to every machine. That is the reason for
 most of the rules below. [docs/working-on-the-repo.md](docs/working-on-the-repo.md)
 explains what each kind of change deploys and when; read it before changing
 anything that machines run.
@@ -75,7 +75,8 @@ that would break a real machine.
   `scripts/appbox-launch` right before the app it starts, never while that
   app runs and never changing other packages while another guarded app runs.
   While an app is open, `host/appbox-update` may only download its update, to
-  `/var/cache/appbox/archives`. Init hooks install only and never upgrade,
+  `/var/cache/appbox/downloads`, then publish it to `/var/cache/appbox/archives`.
+  Init hooks install only and never upgrade,
   because a box usually starts because an app was just clicked. Closing a
   window leaves Signal and Claude running in the tray, which still counts as
   open.

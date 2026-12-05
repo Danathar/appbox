@@ -11,6 +11,15 @@
 # script's mount-namespace check sees it as running in this box; apps in
 # $STUB_RUNNING_ELSEWHERE get a pid with no /proc entry (another box).
 
+@test "guarded app lists agree across updater and launcher scripts" {
+  list() { sed -n 's/^guarded_apps="\(.*\)"$/\1/p' "$1"; }
+  root="${BATS_TEST_DIRNAME}/../.."
+  expected="$(list "${root}/host/appbox-update")"
+  [ -n "${expected}" ]
+  [ "$(list "${root}/scripts/appbox-launch")" = "${expected}" ]
+  [ "$(list "${root}/scripts/appbox-make-launchers")" = "${expected}" ]
+}
+
 setup() {
   SRC="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SANDBOX="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/sandbox"
