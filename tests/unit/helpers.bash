@@ -62,7 +62,7 @@ setup_sandbox() {
   install_stubs
 
   unset APPBOX_MAX_AGE_DAYS APPBOX_INI APPBOX_SELF_UPDATE APPBOX_REEXECED \
-    APPBOX_PUBKEY XDG_STATE_HOME XDG_CONFIG_HOME
+    APPBOX_PUBKEY XDG_STATE_HOME XDG_CONFIG_HOME XDG_DATA_HOME
   export HOME="$SANDBOX/home" TMPDIR="$SCRIPT_TMP"
   export STUB_CALLS="$CALLS" STUB_STATE="$STATE"
   export STUB_HOSTNAME="testbox"
@@ -99,7 +99,8 @@ make_repo() {
   REPO="$(cd "$REPO" && pwd -P)"
   : >"$REPO/.appbox-test-repo"
   cp "$SRC/host/appbox-update" "$SRC/host/install" \
-    "$SRC/host/appbox-update.service" "$SRC/host/appbox-update.timer" "$REPO/host/"
+    "$SRC/host/appbox-update.service" "$SRC/host/appbox-update.timer" \
+    "$SRC/host/appbox.desktop" "$REPO/host/"
   chmod +x "$REPO/host/appbox-update" "$REPO/host/install"
   cp "$SRC/distrobox.ini" "$SRC/cosign.pub" "$REPO/"
 }
@@ -350,6 +351,13 @@ echo "systemctl $*" >>"$STUB_CALLS"
 exit "${STUB_SYSTEMCTL_EXIT:-0}"
 S
   chmod +x "$STUBS"/*
+}
+
+# notify_entry_installed: the hidden appbox launcher is already in place and
+# current, as on any machine after its first run with it.
+notify_entry_installed() {
+  mkdir -p "$HOME/.local/share/applications"
+  cp "$REPO/host/appbox.desktop" "$HOME/.local/share/applications/appbox.desktop"
 }
 
 # box_age_days N: the box was created N days (and an hour) ago.
