@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, tokenize } from '../guard-bash.mjs';
+import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, tokenize } from '../guard-bash.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -71,6 +71,10 @@ const allowed = [
     'cd "$CLAUDE_PROJECT_DIR" && git log -1',
     'cd nosuchdir && git log -1',
     "cd tests && sh -c 'git log -1'",
+    // env -C into the checkout, and a launcher that runs no checked command
+    'env -C tests git log -1',
+    'env --chdir="$CLAUDE_PROJECT_DIR" git log -1',
+    'flatpak-spawn --host notify-send hi',
     // arithmetic text that is data: quoted, escaped or ANSI-C quoted
     "echo '(( PATH = 1 ))'; git log -1",
     'echo "(( PATH = 1 ))"; git log -1',
@@ -477,7 +481,9 @@ const blocked = [
     ['git -C /var/tmp/ab push origin main', /main directly/],
     ['git reset --hard origin/main', /reset --hard/],
     ['git reset --hard', /reset --hard/],
-    ['git -C ~/claude/appbox fetch && git -C ~/claude/appbox reset --hard origin/main', /reset --hard/],
+    ['git -C /var/tmp/ab fetch && git -C /var/tmp/ab reset --hard origin/main', /reset --hard/],
+    // a -C value under the home folder is refused as a home operand first
+    ['git -C ~/claude/appbox fetch && git -C ~/claude/appbox reset --hard origin/main', /home folder/],
     ['git filter-branch --tree-filter x HEAD', /rewrites history/],
     // `-c` / `--config-env` would override the safe.bareRepository=explicit
     // settings env, so a discovered bare repository's textconv would run again
@@ -601,6 +607,31 @@ const blocked = [
     // a name the reader cannot spell is refused as that, before git is reached
     ['$X tests && git log -1', /running \$X/],
     ['cd tests extra && git log -1', /directory change/],
+    // env -C DIR (--chdir) starts git in DIR, as a cd before it does
+    ['env -C /tmp git diff -- x README.md', /directory change in this command line \(`env -C \/tmp`\)/],
+    ['env -C/tmp git log -1', /\(`env -C \/tmp`\)/],
+    ['env --chdir /tmp git log -1', /\(`env -C \/tmp`\)/],
+    ['env --chdir=/tmp git log -1', /\(`env -C \/tmp`\)/],
+    ['env -C .. node --test .claude/hooks/tests/', /\(`env -C \.\.`\)/],
+    ["env -C /tmp sh -c 'git log -1'", /\(`env -C \/tmp`\)/],
+    // a git operand under the home folder is read as a plain file outside the checkout
+    ['git diff -- "$HOME/.bashrc" README.md', /names a file under the home folder/],
+    ['git diff -- "${HOME}/.bashrc" README.md', /names a file under the home folder/],
+    ['git diff -- ~/.bashrc README.md', /names a file under the home folder/],
+    ['git diff -- ~other/.bashrc README.md', /names a file under the home folder/],
+    // systemd-run, flatpak-spawn and bwrap start their command in a folder and
+    // environment of their own, whatever options they are given
+    ['flatpak-spawn --host git status', /`flatpak-spawn` starts its command outside the checkout/],
+    ['flatpak-spawn --host --directory=/tmp git diff -- x README.md', /`flatpak-spawn` starts its command outside the checkout/],
+    ['flatpak-spawn --host --env=HOME=/tmp git log -p -1', /`flatpak-spawn` starts its command outside the checkout/],
+    ['flatpak-spawn --host --clear-env git log -p -1', /`flatpak-spawn` starts its command outside the checkout/],
+    ['bwrap --bind / / --chdir /tmp git log -1', /`bwrap` starts its command outside the checkout/],
+    ['systemd-run --user --working-directory=/tmp git log -1', /`systemd-run` starts its command outside the checkout/],
+    ['systemd-run --user --description cat git log -1', /`systemd-run` starts its command outside the checkout/],
+    ["systemd-run --user script -qc 'git log -1'", /`systemd-run` starts its command outside the checkout/],
+    // a command an Exec* unit property runs is checked too
+    ["systemd-run --user -p 'ExecStartPre=git log -p -1' true", /`systemd-run` starts its command outside the checkout/],
+    ["systemd-run --user '--property=ExecStopPost=-git log -1' true", /`systemd-run` starts its command outside the checkout/],
     ['echo "$(( PATH = 1 ))"; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     // an apostrophe in a comment, an unquoted here-document body or a
     // here-string opens no quote, so the arithmetic or substitution after it
@@ -775,6 +806,29 @@ test('every command gated behind a directory change is refused after one, and th
     const { reason } = checkCommand('cd tests extra && git log -1');
     assert.match(reason, /\(`cd tests extra`\)/);
     assert.match(reason, /and every operand check here resolves paths against the checkout: `cd \/some\/dir && git diff -- a\.env b` passes as two in-tree operands, then git runs outside any repository, falls back to --no-index on its own and prints both files\. It is the shell's spelling of `git -C DIR`\. A cd to the project root \(`cd "\$CLAUDE_PROJECT_DIR"`\) or into a literal relative path inside the checkout \(`cd tests`\) is not refused; otherwise run the command from the checkout and name the paths\./);
+});
+
+test('a Bash session that starts outside the checkout refuses the directory-gated commands, and a cd in the same line does not clear it', () => {
+    const saved = process.env.CLAUDE_PROJECT_DIR;
+    const root = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)));
+    process.env.CLAUDE_PROJECT_DIR = root;
+    try {
+        for (const cwd of [undefined, '', root, `${root}/`, `${root}/tests`, `${root}/nosuchdir`]) {
+            assert.deepEqual(sessionState(cwd), {}, String(cwd));
+        }
+        for (const cwd of [tmpdir(), '/nosuchdir-appbox', `${root}/..`]) {
+            assert.equal(sessionState(cwd).startsOutside, 'the Bash session starts outside the checkout', cwd);
+        }
+        const outside = sessionState(tmpdir());
+        for (const gated of ['git log -1', 'node --test .claude/hooks/tests/', 'bats tests/unit', 'actionlint', 'cd "$CLAUDE_PROJECT_DIR" && git log -1']) {
+            assert.match(checkCommand(gated, outside)?.reason ?? '', /^Blocked: the Bash session starts outside the checkout, so `\w+` would run outside it/, gated);
+        }
+        assert.equal(checkCommand('cat README.md', outside), null);
+        assert.equal(checkCommand('git log -1', sessionState(root)), null);
+    } finally {
+        if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+        else process.env.CLAUDE_PROJECT_DIR = saved;
+    }
 });
 
 test('a CDPATH in the environment makes a relative cd count as leaving, but ./ stays inside', () => {

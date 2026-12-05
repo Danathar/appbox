@@ -16,12 +16,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = 'cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c';
+const CORPUS_SHA256 = '2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -31,7 +33,6 @@ const KNOWN_GAPS = new Set([
     'redirect-write-before-command',
     'stdin-redirect',
     'brace-expansion',
-    'tilde-operand',
 ]);
 
 // The command prefix each wildcard Bash(...) allow rule covers. The fleet
@@ -62,10 +63,13 @@ function hookCommand() {
 
 // Run the hook the way Claude Code does: the registered command, the tool
 // call as JSON on stdin. Exit 2, or a "deny" decision on stdout, refuses.
-function decide(command) {
+function decide(command, outside = false) {
+    // A row with cwd "outside" runs from a fresh directory outside the checkout,
+    // which is also the payload's cwd.
+    const dir = outside ? mkdtempSync(join(tmpdir(), 'corpus-cwd-')) : ROOT;
     const result = spawnSync('bash', ['-c', hookCommand()], {
-        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
-        cwd: ROOT,
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }),
+        cwd: dir,
         env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT.replace(/\/$/, '') },
         encoding: 'utf8',
     });
@@ -99,7 +103,7 @@ test('every known gap names a reachable refuse row', () => {
 
 for (const row of corpus.rows.filter(applies)) {
     test(`${row.verdict} ${row.id}: ${row.command}`, () => {
-        const got = decide(row.command);
+        const got = decide(row.command, row.cwd === 'outside');
         if (KNOWN_GAPS.has(row.id)) {
             assert.equal(got, 'allow',
                 `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
