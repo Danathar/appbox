@@ -11,7 +11,7 @@
             "value": 1,
             "min": 1,
             "max": 5,
-            "note": "Extra attempts the nightly allows each registry operation (skopeo inspect, cosign verify, podman pull) before calling it a failure. The tuner raises it when operations keep succeeding only on their last allowed attempt, and lowers it after a long run of nights where nothing needed a retry."
+            "note": "Extra attempts the nightly allows each registry operation (skopeo inspect, cosign verify, podman pull) before calling it a failure. The tuner raises it when operations keep succeeding only on their last allowed attempt under the current value, and lowers it after a long run of nights where nothing needed a retry."
         }
     },
     "rules": {
@@ -21,6 +21,6 @@
         "age_slack_days": 1,
         "raise_retries_when_last_attempt_saves": 2,
         "lower_retries_after_clean_runs": 14,
-        "note": "window_runs: how many recent completed nightly runs on main the tuner reads (at most 100). min_runs: below this many runs that recorded measurements it proposes nothing. age_percentile: a percentile, not the maximum, so a few nights of failed builds do not loosen the staleness threshold. raise_retries_when_last_attempt_saves: this many runs where some operation succeeded only on its final allowed attempt raise network_retries by one. lower_retries_after_clean_runs: this many most recent runs with no retry at all lower it by one."
+        "note": "window_runs: how many recent completed nightly runs on main the tuner reads (at most 100). min_runs: below this many runs that recorded measurements it proposes nothing. age_percentile: a percentile, not the maximum, so a few nights of failed builds do not loosen the staleness threshold. raise_retries_when_last_attempt_saves: this many runs where some operation succeeded only on its final allowed attempt, recorded under the current network_retries value, raise it by one. lower_retries_after_clean_runs: this many most recent runs with no retry at all lower it by one."
     }
 }
