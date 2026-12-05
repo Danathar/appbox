@@ -129,6 +129,23 @@ test('a single last-attempt save, or a failure on every attempt, does not raise 
     assert.match(outage.notes.join('\n'), /4 run\(s\) with an operation that failed every attempt/);
 });
 
+test('saves recorded under another retry setting do not raise retries', () => {
+    // Two nights succeeded on attempt 2 of 2; the value has since been raised from 1 to 2.
+    const older = (i) => (i < 2 ? [op('pull', 2, 2)] : okOps());
+    const r = propose(tuning({ age: 2 }), runs(10, { ops: older }));
+    assert.deepEqual(r.changes, []);
+    assert.match(r.notes.join('\n'), /0 run\(s\) saved only by the last of the 3 attempts now allowed/);
+    // The same nights did count while the value was still 1.
+    const before = propose(tuning({ age: 2, retries: 1 }), runs(10, { ops: older }));
+    assert.deepEqual(before.changes.map((c) => [c.key, c.from, c.to]), [['network_retries', 1, 2]]);
+    // Nor do nights from a higher setting, after the value has been lowered.
+    const higher = propose(tuning({ age: 2 }), runs(10, { ops: (i) => (i < 2 ? [op('pull', 4, 4)] : okOps()) }));
+    assert.deepEqual(higher.changes, []);
+    // One save under the current setting plus one older save is still only one.
+    const mixed = propose(tuning({ age: 2 }), runs(10, { ops: (i) => (i === 0 ? [op('pull', 3)] : i === 1 ? [op('pull', 2, 2)] : okOps()) }));
+    assert.deepEqual(mixed.changes, []);
+});
+
 test('retries go down after enough clean runs, never below min, never above max', () => {
     const down = propose(tuning({ age: 2 }), runs(14));
     assert.deepEqual(down.changes.map((c) => [c.key, c.from, c.to]), [['network_retries', 2, 1]]);

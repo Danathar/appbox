@@ -13,7 +13,10 @@
  *
  *   network_retries     +1 when, in at least raise_retries_when_last_attempt_saves
  *                       runs, some operation succeeded only on its final
- *                       allowed attempt (the retries were barely enough).
+ *                       allowed attempt (the retries were barely enough). Only
+ *                       operations recorded under the current value (allowed =
+ *                       network_retries + 1) count, so nights from before a
+ *                       change are not used to raise it again.
  *                       -1 when the most recent lower_retries_after_clean_runs
  *                       runs needed no retry at all.
  *   image_max_age_days  ceil(age_percentile of the observed ages, in days)
@@ -125,14 +128,18 @@ export function propose(tuning, runs) {
 
     // Registry retries.
     const retries = tuning.nightly.network_retries;
-    const saves = measured.filter((r) => r.ops.some((o) => o.result === 'ok' && o.allowed > 1 && o.attempts === o.allowed)).length;
+    // The nightly records allowed = network_retries + 1. A save under another
+    // setting says nothing about whether the current one is barely enough.
+    const allowedNow = retries.value + 1;
+    const savedByLast = (o) => o.result === 'ok' && o.allowed > 1 && o.allowed === allowedNow && o.attempts === o.allowed;
+    const saves = measured.filter((r) => r.ops.some(savedByLast)).length;
     const exhausted = measured.filter((r) => r.ops.some((o) => o.result === 'failed')).length;
     const recent = measured.slice(0, rules.lower_retries_after_clean_runs);
     const recentClean =
         recent.length === rules.lower_retries_after_clean_runs &&
         recent.every((r) => r.ops.length > 0 && r.ops.every((o) => o.attempts === 1));
     notes.push(
-        `Registry operations: ${saves} run(s) saved only by the last allowed attempt, ${exhausted} run(s) with an operation that failed every attempt.`
+        `Registry operations: ${saves} run(s) saved only by the last of the ${allowedNow} attempts now allowed, ${exhausted} run(s) with an operation that failed every attempt.`
     );
     let retriesTarget = retries.value;
     if (saves >= rules.raise_retries_when_last_attempt_saves) retriesTarget = retries.value + 1;
