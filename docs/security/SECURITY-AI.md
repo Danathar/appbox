@@ -131,9 +131,10 @@ features is blocked.
   the checkout, changing which files or repository it reaches.
 - **Shell expansion:** commands inside a substitution or backticks are
   checked, and a secret file named beside one is still refused. `$'...'`
-  quoting is decoded, and a command name spelled with braces, such as
-  `{git,}`, is expanded before the check. A substitution that only builds an
-  operand or option is not refused for that alone.
+  quoting is decoded. A command name built with braces that can expand to a
+  checked command, such as `{git,}`, is refused: spell the name out. A
+  substitution that only builds an operand or option is not refused for that
+  alone.
 - **Name spelling:** shell forms such as extglob can hide the name of a
   command or path from a simple text check.
 - **Comments:** an apostrophe inside a shell comment does not quote away a
