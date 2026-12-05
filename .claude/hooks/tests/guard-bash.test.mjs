@@ -54,6 +54,12 @@ const allowed = [
     'cat scripts/appbox-launch scripts/appbox-make-launchers',
     'grep -rn /usr/libexec/appbox/launch host tests',
     'bats tests/unit/launch.bats',
+    // `launch` and `make-launchers` are machine scripts only in libexec/appbox
+    'tools/launch',
+    'tools/make-launchers',
+    '/usr/libexec/appbox-other/launch',
+    '/usr/libexec/appbox/sub/make-launchers',
+    '/usr/libexec/appbox/other-helper',
     'cat host/appbox-update',
     'sed -n 180,220p host/appbox-update',
     'grep -n rebuild_skipped host/appbox-update',
@@ -314,6 +320,11 @@ const blocked = [
     ['scripts/appbox-make-launchers', /make-launchers/],
     ['sh scripts/appbox-make-launchers', /make-launchers/],
     ['distrobox enter apps -- /usr/libexec/appbox/make-launchers', /make-launchers/],
+    // the installed directory named relatively, and what each refusal explains
+    ['libexec/appbox/launch signal-desktop -- signal-desktop', /installs a downloaded update with apt/],
+    ['cd /usr && libexec/appbox/make-launchers', /writes the launchers as root/],
+    ['/usr/libexec/appbox/launch signal-desktop -- signal-desktop', /only inside a box, from the exported launchers/],
+    ['/usr/libexec/appbox/make-launchers', /writes the launchers as root; it runs only inside a box, from the init hook/],
     // boxes
     ['distrobox rm apps', /distrobox rm/],
     ['distrobox rm --force apps', /distrobox rm/],
