@@ -99,6 +99,69 @@ Rules that follow from it:
   different image reference or key.
 - `rpm-ostree` package layering on any host.
 
+### 1.3 Why the Bash guard may refuse a command
+
+The Bash hook checks commands before Claude Code runs them; it is registered
+in `.claude/settings.json`. Other AI assistants should not assume it runs.
+Examples below describe refusal cases, not a promise that every use of these
+features is blocked.
+
+- **Plain file reads:** `git diff --no-index` reads any two files, and is
+  refused. So is a diff that names a secret file as a plain file operand,
+  such as `./.env`. Not every other plain file operand is refused.
+- **Writing through Git:** `git log -p --output=...` can write a patch to a
+  file.
+- **Option that reads a file:** `git --shallow-file FILE` makes Git read FILE
+  and can print its first line.
+- **Compound command:** a later command separated by a newline or shell
+  operator is checked even when the first command is allowed.
+- **Wrapper:** tools such as `timeout`, `xargs` or `find -exec` can run
+  another command, which the guard checks rather than trusting the wrapper.
+- **Named repository:** `--git-dir` can point Git at a different repository.
+- **Configuration override:** `safe.bareRepository` and `--config-env`
+  can change Git's safety settings or supply configuration from the environment.
+- **Configuration reach:** assigning `HOME`, `XDG_CONFIG_HOME` or `PATH` is
+  refused, because they pick Git's global configuration and the program that
+  runs as `git`. This covers a prefix such as `PATH=... git log`, a statement
+  of its own, `env`, `export`, `declare`, `typeset`, `local`, `readonly`,
+  `read`, `mapfile`, `readarray`, `printf -v`, a `for` or `select` loop
+  variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`.
+  A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
+  is refused too.
+- **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,
+  `--ignore-environment` and `exec -c` can remove `GIT_CONFIG` environment
+  settings that enforce safe Git behavior.
+- **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
+- **Directory change:** `git`, `node`, `bats` or `actionlint` is refused in a
+  command line where `cd`, `pushd` or `popd` may leave the checkout, as in
+  `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
+  are not refused for this. `env -C` (or `--chdir`) is not refused for the
+  directory change yet: `env -C /tmp git diff -- x .env` is refused only
+  because it names `.env`.
+- **Shell expansion:** commands inside a substitution or backticks are
+  checked, and a secret file named beside one is still refused. `$'...'`
+  quoting is decoded. A command name built with braces that can expand to a
+  checked command, such as `{git,}`, is refused: spell the name out. A
+  substitution that only builds an operand or option is not refused for that
+  alone.
+- **Name spelling:** a command name spelled with wildcards (`/usr/bin/g?t`),
+  extglob patterns or `$'...'` quoting is read as the command the shell could
+  run, so a use refused for `git` is refused under these spellings too.
+- **Comments:** an apostrophe inside a shell comment does not quote away a
+  later command; the guard checks that command too.
+- **Here-document:** a risky command is refused when it follows a
+  here-document, even one such as `<<'EOF'` whose body holds a stray
+  apostrophe, or sits in a substitution inside an unquoted body, such as
+  `$(git log --output=x)`.
+- **Unlisted program:** a checked command run behind a program the guard does
+  not list is still checked, so `setarch x86_64 git diff --no-index
+  /dev/null .env` is refused.
+
+The shared refusal tests record known gaps: ordinary brace expansion of
+operands, tilde operands, and input or output redirections are not all
+refused. The hook is a mistake-catching aid, not a sandbox; follow the
+agent rules even when a command passes it.
+
 ## 2. Secrets
 
 Agents never read, print, log, commit, paste or send to a model:

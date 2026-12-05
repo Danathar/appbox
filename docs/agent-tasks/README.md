@@ -69,3 +69,4 @@ closed by hand.
 ## Ledgers
 
 - [2026-11-07](2026-11-07.md): ACMM onboarding, issues #16 to #59 and #63.
+- [2026-12-04](2026-12-04.md): safety page on refused commands, issue #208.
