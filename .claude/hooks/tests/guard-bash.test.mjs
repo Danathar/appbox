@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, tokenize } from '../guard-bash.mjs';
+import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, systemdRunCommandStart, tokenize } from '../guard-bash.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -891,6 +891,13 @@ test('systemd-run may not start a directory-gated command', () => {
     assert.equal(checkCommand('flatpak-spawn --host git status'), null);
     // A command quoted for a program the hook does not check is still checked behind flatpak-spawn.
     assert.match(checkCommand("flatpak-spawn --host script -qc 'git diff -- .env' /dev/null")?.reason ?? '', /secret file \.env/);
+});
+
+test('systemd-run with only options, or nothing after --, starts no command', () => {
+    assert.deepEqual(systemdRunCommandStart(['--user', '-E', 'A=1', '--wait']), { at: -1, sure: true, env: ['A=1'] });
+    assert.deepEqual(systemdRunCommandStart(['--user', '--']), { at: -1, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart([]), { at: -1, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['--user', '--', 'git']), { at: 2, sure: true, env: [] });
 });
 
 test('systemd-run may not replace HOME for the command it starts', () => {
