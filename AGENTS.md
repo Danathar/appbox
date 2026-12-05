@@ -82,7 +82,12 @@ that would break a real machine.
 - **The launcher always starts the app.** `scripts/appbox-launch` does every
   update step in a subshell and then `exec`s the app whatever happened, and
   `scripts/appbox-make-launchers` falls back to a plain copy of the vendor's
-  launcher. A bug there must cost an update, never the app.
+  launcher. A bug there must cost an update, never the app. The one wait: while
+  an install holds the shared lock (`~/.local/state/appbox/launch.lock`), the
+  launcher waits for it with no time limit, because starting then could run
+  the app on half-replaced files. The lock is let go when its holder exits, and
+  every command run under it closes the descriptor, so only a live install
+  keeps the app waiting.
 - **Init hooks always exit 0.** `distrobox-init` runs with `errexit`, so a
   failing hook keeps the box, and every app in it, from starting.
 - **Never run `host/appbox-update` or `host/install` on a real machine.** The

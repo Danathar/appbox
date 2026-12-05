@@ -88,8 +88,9 @@ Rules that follow from it:
   upgrade (an open app's update is only downloaded), and changes to
   `scripts/appbox-launch` keep its checks that the app is not already running
   and that no other open app's packages change.
-  The policy checks that they are present and ordered; the tests check that
-  they work.
+  The policy checks that the updater's checks are present and ordered. The
+  launcher's checks have no policy rule; only `tests/unit/launch.bats` checks
+  them, so a change to them needs a test that fails without it.
 
 ### 1.2 What agents never run
 
