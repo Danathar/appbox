@@ -143,7 +143,8 @@ is in [docs/agent-boundaries.md](docs/agent-boundaries.md).
   checks, and tests for any tooling change.
 - **Tier 2:** anything machines run or the image contains: `host/`,
   `hosts/`, `distrobox.ini`, `ContainerFiles/`, `scripts/appbox.sh`,
-  `scripts/claude-desktop-sync`, `packages/`, `keys/`, `cosign.pub`,
+  `scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+  `scripts/appbox-make-launchers`, `packages/`, `keys/`, `cosign.pub`,
   `.github/workflows/build-appbox.yml`, and the agent boundary itself,
   `.claude/settings.json` and `.claude/hooks/**`. Highest scrutiny: the
   reviewer agent reviews it, tests cover the change, and the PR states its
@@ -213,8 +214,10 @@ the command the way the shell would (through `env`, `timeout`, `bash -c`,
 absolute paths, wrappers and nesting) and refuses:
 
 - running `host/appbox-update` (except `--show-config`), `host/install`,
-  `scripts/appbox.sh` or `scripts/claude-desktop-sync` (the first two are
-  allowed in an owner session, below);
+  `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `scripts/appbox-launch` or
+  `scripts/appbox-make-launchers`, the last two also by their installed paths under
+  `/usr/libexec/appbox` (`host/appbox-update` and `host/install` are allowed
+  in an owner session, below);
 - `distrobox rm`, `stop`, `upgrade`, `assemble rm`, and `assemble create`
   without `--dry-run` (the repo's ini sets `replace=true`, so it deletes the
   existing box first); removing, stopping or killing the `apps` box or a

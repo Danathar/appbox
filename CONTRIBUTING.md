@@ -24,7 +24,8 @@ file is the short version.
 | `*.md`, `docs/`, `tests/`                              | Nothing to deploy                                                       |
 
 The image sources are `ContainerFiles/`, `scripts/appbox.sh`,
-`scripts/claude-desktop-sync`, `packages/`, `keys/` (the base image's
+`scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+`scripts/appbox-make-launchers`, `packages/`, `keys/` (the base image's
 signing key) and `.github/workflows/build-appbox.yml`. `cosign.pub` is the
 key every machine checks the image signature against before a rebuild, so
 changing it without also rotating the CI signing secret stops every machine
@@ -78,7 +79,8 @@ node --test scripts/tests .claude/hooks/tests
 ```
 
 If you changed the image (`ContainerFiles/`, `scripts/appbox.sh`,
-`scripts/claude-desktop-sync`, `packages/`), also build it. The end-to-end
+`scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+`scripts/appbox-make-launchers`, `packages/`), also build it. The end-to-end
 check in `tests/e2e/` builds the image and checks what ends up in it; a plain
 local build is
 `podman build -f ContainerFiles/appbox -t localhost/appbox:test .`.

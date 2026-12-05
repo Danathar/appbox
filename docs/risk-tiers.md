@@ -117,9 +117,10 @@ rule 3.
 - **`host/**`, `hosts/**`, `distrobox.ini`.** What every machine runs and how
   its box is built. Reach machines on the next timer run.
 - **`ContainerFiles/**`, `scripts/appbox.sh`, `scripts/claude-desktop-sync`,
-  `packages/**`.** What the public image contains, and the init hook that
-  runs on every box start. A failing init hook stops the box and every app in
-  it.
+  `scripts/appbox-launch`, `scripts/appbox-make-launchers`,
+  `packages/**`.** What the public image contains, the init hook and launcher
+  writer that run on every box start, and the launcher that installs updates.
+  A failing init hook stops the box and every app in it.
 - **`keys/**`, `cosign.pub`, `.github/workflows/build-appbox.yml`.** The
   signature chain: the base image check, the build, the signing, and the
   public key machines verify against.
