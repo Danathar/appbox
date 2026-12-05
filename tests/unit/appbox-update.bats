@@ -972,7 +972,7 @@ assert_no_rebuild() {
     >"$HOME/.local/share/applications/apps-signal-desktop.desktop"
   run_update
   [ "$status" -eq 0 ]
-  [[ "$(calls)" == *"Signal 7.1.0 is ready It installs the next time Signal starts: quit it (tray > Quit) and open it again."* ]]
+  [[ "$(calls)" == *"Signal 7.1.0 is ready It installs the next time Signal starts: quit it (tray > Quit) and open it again. If it does not install, close both guarded apps and check launch.log."* ]]
 }
 
 @test "another app's launch line does not count for this one" {

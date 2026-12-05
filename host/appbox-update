@@ -18,12 +18,12 @@
 #
 # Each run first fast-forwards the repo checkout this script lives in, so
 # changes pushed to the repo (this script, distrobox.ini, hosts/*.env) reach
-# every machine on its next run. Per-machine settings come from
+# every machine within about an hour. Per-machine settings come from
 # hosts/<short hostname>.env in the repo; see hosts/example.env.
 #
-# Usage: appbox-update [--force]        --force ignores the age check and the
-#                                       once-a-day app check, not the
-#                                       running-app check
+# Usage: appbox-update [--force]        --force skips the age check, the
+#                                       app and self-update waits, and retry
+#                                       back-off, not the running-app check
 #        appbox-update --show-config    print the effective settings and exit
 set -euo pipefail
 
@@ -37,8 +37,8 @@ host="$(hostname -s)"
 host_env="${repo_dir}/hosts/${host}.env"
 state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/appbox"
 
-# Updates for an open app are downloaded here, inside the box, for its
-# launcher to install on the next start. Not apt's own archive directory: the
+# Completed downloads are staged in download_dir and linked here, inside the
+# box, for the launcher to install on the next start. Not apt's own archive directory: the
 # base image's docker-clean apt hook empties that after every dpkg run and
 # every `apt-get update`. Created by scripts/appbox.sh; made here too for a
 # box from an older image.
@@ -438,7 +438,7 @@ offer_update() {
     [ -e "${marker}" ] && return 0
     if launches_through_launch "${pkg}"; then
         notify "${label} ${candidate} is ready" \
-            "It installs the next time ${label} starts: quit it (tray > Quit) and open it again."
+            "It installs the next time ${label} starts: quit it (tray > Quit) and open it again. If it does not install, close both guarded apps and check launch.log."
     else
         notify "${label} ${candidate} is ready" \
             "It installs on the daily check after ${label} is closed (tray > Quit)."
