@@ -87,6 +87,12 @@ S
 #!/usr/bin/env bash
 echo "dpkg $*" >>"$STUB_CALLS"
 [ "$1" = --audit ] && printf '%s' "$STUB_AUDIT"
+# --compare-versions A le B, by sort -V (enough for these versions).
+if [ "$1" = --compare-versions ]; then
+  [ "$3" = le ] || exit 2
+  [ "$(printf '%s\n%s\n' "$2" "$4" | sort -V | head -n1)" = "$2" ]
+  exit
+fi
 exit 0
 S
   cat >"$STUBS/sudo" <<'S'
@@ -205,6 +211,15 @@ launch() { run "$LAUNCH" "$@"; }
   [ ! -e "$CACHE/signal-desktop_7.1.0_amd64.deb" ]
   [ ! -e "$CACHE/libfoo_1%3a2.0_amd64.deb" ]
   [ -e "$CACHE/claude-desktop_1.1.0_amd64.deb" ]
+}
+
+@test "an older download that a newer one overtook is removed after the install" {
+  pending signal-desktop 7.2.0
+  : >"$CACHE/signal-desktop_7.1.0_amd64.deb"
+  launch signal-desktop -- app
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.2.0 ]
+  [ ! -e "$CACHE/signal-desktop_7.1.0_amd64.deb" ]
+  [ ! -e "$CACHE/signal-desktop_7.2.0_amd64.deb" ]
 }
 
 @test "the install shows a notification that names appbox's launcher" {

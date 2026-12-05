@@ -79,12 +79,13 @@ running_here() {
 
 apt_opts=(-o "Dir::Cache::archives=${cache}" -o DPkg::Lock::Timeout=20)
 
-# Remove the downloads that are installed now (the app's own and any
-# dependency fetched with it). A download for a version not installed yet,
+# Remove the downloads at or below the installed version: the app's own, any
+# dependency fetched with it, and an older download a newer one overtook
+# before the app was restarted. A download for a version not installed yet,
 # such as the other app's pending update, stays. apt names them
 # NAME_VERSION_ARCH.deb, with an epoch's ":" written as "%3a".
 clean_cache() {
-    local f base name version
+    local f base name version have
     for f in "${cache}"/*.deb; do
         [ -e "${f}" ] || continue
         base="$(basename "${f}" .deb)"
@@ -92,7 +93,8 @@ clean_cache() {
         version="${base#*_}"
         version="${version%_*}"
         version="${version//%3a/:}"
-        [ "$(dpkg-query -W -f '${Version}' "${name}" 2> /dev/null)" = "${version}" ] || continue
+        have="$(dpkg-query -W -f '${Version}' "${name}" 2> /dev/null)" || continue
+        dpkg --compare-versions "${version}" le "${have}" || continue
         sudo -n rm -f "${f}" 2> /dev/null || true
     done
 }

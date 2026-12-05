@@ -240,12 +240,13 @@ in_box() {
     distrobox enter "${box}" -- "$@" < /dev/null
 }
 
-# Remove the downloads in the box's cache that are installed now; a download
-# for a version not installed yet (the other app's pending update) stays.
+# Remove the downloads in the box's cache at or below the installed version;
+# a download for a version not installed yet (the other app's pending update)
+# stays.
 # The same rule as clean_cache in scripts/appbox-launch: apt names the files
 # NAME_VERSION_ARCH.deb, with an epoch's ":" written as "%3a".
 # shellcheck disable=SC2016 # expanded by the sh in the box, not here
-clean_cache_sh='for f in "$1"/*.deb; do [ -e "$f" ] || continue; b=$(basename "$f" .deb); n=${b%%_*}; v=${b#*_}; v=$(echo "${v%_*}" | sed "s/%3a/:/g"); [ "$(dpkg-query -W -f "\${Version}" "$n" 2>/dev/null)" = "$v" ] && rm -f "$f"; done; exit 0'
+clean_cache_sh='for f in "$1"/*.deb; do [ -e "$f" ] || continue; b=$(basename "$f" .deb); n=${b%%_*}; v=${b#*_}; v=$(echo "${v%_*}" | sed "s/%3a/:/g"); i=$(dpkg-query -W -f "\${Version}" "$n" 2>/dev/null) && dpkg --compare-versions "$v" le "$i" && rm -f "$f"; done; exit 0'
 
 # Print "<name> (pid N)" and succeed if any of the given apps (default: all
 # guarded apps) is running in the box.
