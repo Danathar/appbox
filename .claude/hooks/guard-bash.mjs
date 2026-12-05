@@ -205,6 +205,22 @@ function partIs(part, name) {
 }
 
 /**
+ * Whether `dir` names /usr/libexec/appbox as the kernel reads it: `//` and `.`
+ * add nothing, `..` steps back, and a component may be a glob for its name. A
+ * relative `appbox` counts too: a `cd /usr/libexec` before it makes it that one.
+ */
+function inLibexecAppbox(dir) {
+    const parts = [];
+    for (const part of dir.split('/')) {
+        if (part === '..') parts.pop();
+        else if (part !== '' && part !== '.') parts.push(part);
+    }
+    const n = parts.length;
+    if (n === 0 || !partIs(parts[n - 1], 'appbox')) return false;
+    return n === 1 ? !dir.startsWith('/') : partIs(parts[n - 2], 'libexec');
+}
+
+/**
  * Which machine script this word names, if any: 'updater' (host/appbox-update),
  * 'installer' (host/install), 'build' (scripts/appbox.sh), 'hook'
  * (claude-desktop-sync), 'launcher' (appbox-launch), 'makeLaunchers'
@@ -224,8 +240,10 @@ export function machineScript(word, operand = false) {
     if (partIs(name, 'claude-desktop-sync')) return 'hook';
     if (partIs(name, 'appbox-launch')) return 'launcher';
     if (partIs(name, 'appbox-make-launchers')) return 'makeLaunchers';
-    // The image installs those two under shorter names; only that directory counts.
-    if (/(^|\/)libexec\/appbox$/.test(dir)) {
+    // The image installs those two under shorter names; only that directory
+    // counts, however it is spelled. `./launch`, or `bash launch`, is refused
+    // as `./install` is: a `cd` before it may have entered that directory.
+    if (dir === '.' || (operand && dir === '') || inLibexecAppbox(dir)) {
         if (partIs(name, 'launch')) return 'launcher';
         if (partIs(name, 'make-launchers')) return 'makeLaunchers';
     }

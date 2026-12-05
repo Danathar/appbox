@@ -216,7 +216,8 @@ absolute paths, wrappers and nesting) and refuses:
 - running `host/appbox-update` (except `--show-config`), `host/install`,
   `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `scripts/appbox-launch` or
   `scripts/appbox-make-launchers`, the last two also by their installed paths under
-  `/usr/libexec/appbox` (`host/appbox-update` and `host/install` are allowed
+  `/usr/libexec/appbox`, and as `./launch` or `bash launch` (likewise
+  `make-launchers`) from any directory (`host/appbox-update` and `host/install` are allowed
   in an owner session, below);
 - `distrobox rm`, `stop`, `upgrade`, `assemble rm`, and `assemble create`
   without `--dry-run` (the repo's ini sets `replace=true`, so it deletes the
