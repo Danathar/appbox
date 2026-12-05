@@ -22,7 +22,7 @@ Merging a Renovate PR is a push to `main` too. Renovate is the only dependency b
 ## Before you push
 
 - **Shell changes:** run shellcheck on what you touched
-  (`podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync`).
+  (`podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers`).
   Name the shell files: `scripts/` also holds Node tooling (`*.mjs`).
 - **Settings or ini changes:** run `host/appbox-update --show-config` on the
   affected machine, or with `APPBOX_SELF_UPDATE=0` and the variables set by

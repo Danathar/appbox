@@ -1,0 +1,46 @@
+#!/bin/bash
+# Write the guarded apps' launchers that distrobox.ini exports.
+#
+# For each .desktop file a guarded app's package ships in
+# /usr/share/applications, write a copy with the same name to
+# /usr/local/share/applications whose Exec lines go through
+# /usr/libexec/appbox/launch, which installs a downloaded update before the
+# app starts. Same name, so the exported launcher on the host keeps its name
+# (apps-signal-desktop.desktop) and pinned panel entries keep working.
+#
+# Run as root from claude-desktop-sync on every box start, which is before
+# `distrobox assemble` exports the launchers of a new box. Installed at
+# /usr/libexec/appbox/make-launchers.
+#
+# Always exits 0 (it runs inside the init hook). If anything goes wrong for an
+# app, its launcher is a plain copy of the vendor's: the app still starts, it
+# just does not update on launch.
+
+guarded_apps="claude-desktop signal-desktop"
+launch="${APPBOX_LAUNCH:-/usr/libexec/appbox/launch}"
+out_dir="${APPBOX_LAUNCHER_DIR:-/usr/local/share/applications}"
+vendor_dir="${APPBOX_VENDOR_DIR:-/usr/share/applications}"
+
+mkdir -p "${out_dir}" 2> /dev/null || exit 0
+
+for pkg in ${guarded_apps}; do
+    # The package's own launchers; an app that is not installed has none.
+    for src in $(dpkg -L "${pkg}" 2> /dev/null | grep -E "^${vendor_dir}/[^/]+\.desktop$"); do
+        [ -f "${src}" ] || continue
+        dest="${out_dir}/$(basename "${src}")"
+        tmp="$(mktemp "${dest}.XXXXXX" 2> /dev/null)" || continue
+        if [ -x "${launch}" ]; then
+            # Exec=CMD becomes Exec=LAUNCH PKG -- CMD, for the main entry and
+            # every Desktop Action. Field codes such as %U stay at the end,
+            # where the desktop expands them as before.
+            sed -E "s|^Exec=(.*)$|Exec=${launch} ${pkg} -- \\1|" "${src}" > "${tmp}" 2> /dev/null ||
+                cp "${src}" "${tmp}"
+        else
+            cp "${src}" "${tmp}"
+        fi
+        chmod 0644 "${tmp}" 2> /dev/null || true
+        mv -f "${tmp}" "${dest}" 2> /dev/null || rm -f "${tmp}"
+    done
+done
+
+exit 0

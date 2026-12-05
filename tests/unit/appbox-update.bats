@@ -446,7 +446,9 @@ assert_no_rebuild() {
   touch "$(state_dir)/nudged-0123456789ab" "$(state_dir)/offered-signal-desktop-7.1.0"
   run_update
   assert_rebuild_exit
-  [ -z "$(ls -A "$(state_dir)")" ]
+  # Only the app-check and self-update times are left: a fresh box has the
+  # newest apps.
+  [ "$(find "$(state_dir)" -mindepth 1 -printf '%f\n' | sort | tr '\n' ' ')" = "last-app-check last-self-update " ]
 }
 
 @test "a launcher missing after the rebuild is reinstalled and re-exported" {
@@ -609,13 +611,30 @@ assert_no_rebuild() {
   [[ "$(calls)" != *"notify-send"* ]]
 }
 
-@test "at twice the maximum age every skipped run notifies" {
+@test "at twice the maximum age a skipped run notifies once a day" {
   box_age_days 14
   export STUB_RUNNING="signal-desktop"
   run_update
   run_update
   [ "$status" -eq 0 ]
+  [ "$(count_calls 'notify-send .*apps box is 14 days old')" -eq 1 ]
+  [ -e "$(state_dir)/nudged-0123456789ab-$(date +%F)" ]
+  # Yesterday's notice does not count for today.
+  rm -f "$(state_dir)/nudged-0123456789ab-$(date +%F)"
+  touch "$(state_dir)/nudged-0123456789ab-2000-01-01"
+  run_update
   [ "$(count_calls 'notify-send .*apps box is 14 days old')" -eq 2 ]
+}
+
+@test "the age notices say the update runs by itself, with no command to type" {
+  box_age_days 7
+  export STUB_RUNNING="signal-desktop"
+  run_update
+  [[ "$(calls)" == *"Weekly apps update is waiting It runs by itself within about 15 minutes after Claude and Signal are closed (tray > Quit)."* ]]
+  box_age_days 14
+  run_update
+  [[ "$(calls)" == *"apps box is 14 days old It updates by itself within about 15 minutes after Claude and Signal are closed (tray > Quit)."* ]]
+  [[ "$(calls)" != *"systemctl"* ]]
 }
 
 @test "twice the maximum age follows APPBOX_MAX_AGE_DAYS" {
@@ -731,6 +750,166 @@ assert_no_rebuild() {
   [ -f "$HOME/.local/share/applications/appbox.desktop" ]
 }
 
+@test "self-update runs at most once an hour, even when it failed" {
+  export STUB_GIT_PULL=fail
+  run_update
+  [ "$(count_calls '^git .* pull --ff-only')" -eq 1 ]
+  run_update
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^git .* pull --ff-only')" -eq 1 ]
+  [ "$(count_calls '^git .* ls-remote origin HEAD')" -eq 1 ]
+  echo $(($(date +%s) - 3600)) >"$(state_dir)/last-self-update"
+  run_update
+  [ "$(count_calls '^git .* pull --ff-only')" -eq 2 ]
+}
+
+@test "--force self-updates even right after a self-update" {
+  run_update
+  run_update --force
+  [ "$(count_calls '^git .* pull --ff-only')" -eq 2 ]
+}
+
+# --- pacing: rebuild check every run, app check once a day -------------------
+
+@test "a failed rebuild is not tried again for an hour" {
+  box_age_days 7
+  export STUB_COSIGN_EXIT=1
+  run_update
+  [ "$status" -ne 0 ]
+  [ -e "$(state_dir)/rebuild-attempt" ]
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The last rebuild attempt failed less than 1 hour(s) ago; trying again later."* ]]
+  [ "$(count_calls '^podman pull')" -eq 1 ]
+  echo $(($(date +%s) - 3600)) >"$(state_dir)/rebuild-attempt"
+  export STUB_COSIGN_EXIT=0
+  run_update
+  assert_rebuild_exit
+  [ "$(count_calls '^podman pull')" -eq 2 ]
+  [ ! -e "$(state_dir)/rebuild-attempt" ]
+}
+
+@test "a rebuild attempt that failed half an hour ago waits, and the app check still runs" {
+  box_age_days 7
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  echo $(($(date +%s) - 1800)) >"$(state_dir)/rebuild-attempt"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The last rebuild attempt failed less than 1 hour(s) ago; trying again later."* ]]
+  [[ "$(calls)" != *"podman pull"* ]]
+  [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
+}
+
+@test "--force rebuilds even right after a failed attempt" {
+  box_age_days 7
+  mkdir -p "$(state_dir)"
+  date +%s >"$(state_dir)/rebuild-attempt"
+  run_update --force
+  assert_rebuild_exit
+  [[ "$(calls)" == *"distrobox assemble create --replace"* ]]
+}
+
+@test "a rebuild skipped because an app started during the pull is tried again next run" {
+  box_age_days 7
+  export STUB_RUNNING_AFTER_PULL="signal-desktop"
+  run_update
+  [ ! -e "$(state_dir)/rebuild-attempt" ]
+  unset STUB_RUNNING_AFTER_PULL
+  run_update
+  assert_rebuild_exit
+  [ "$(count_calls '^podman pull')" -eq 2 ]
+  [[ "$(calls)" == *"distrobox assemble create --replace"* ]]
+}
+
+@test "a failed app check is not tried again for an hour" {
+  box_age_days 1
+  candidate signal-desktop 7.1.0
+  export STUB_APT_UPDATE_EXIT=100
+  run_update
+  [ "$status" -ne 0 ]
+  [ -e "$(state_dir)/app-check-attempt" ]
+  [ ! -e "$(state_dir)/last-app-check" ]
+  export STUB_APT_UPDATE_EXIT=0
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The last app check failed less than 1 hour(s) ago; trying again later."* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+  echo $(($(date +%s) - 3600)) >"$(state_dir)/app-check-attempt"
+  run_update
+  [ "$status" -eq 0 ]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.1.0 ]
+  [ ! -e "$(state_dir)/app-check-attempt" ]
+  [ -e "$(state_dir)/last-app-check" ]
+}
+
+@test "--force checks apps even right after a failed check" {
+  box_age_days 1
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  date +%s >"$(state_dir)/app-check-attempt"
+  # Both apps open, so --force skips the rebuild and goes on to the app check.
+  export STUB_RUNNING="signal-desktop claude-desktop"
+  run_update --force
+  [[ "$(calls)" == *"--download-only signal-desktop"* ]]
+}
+
+@test "a run within 20 hours of the last app check does not check apps" {
+  box_age_days 1
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  echo $(($(date +%s) - 19 * 3600)) >"$(state_dir)/last-app-check"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Apps were checked for updates 19 hour(s) ago; next check after 20."* ]]
+  [[ "$(calls)" != *"apt-get"* ]]
+  [[ "$(calls)" != *"curl"* ]]
+}
+
+@test "a run 20 hours after the last app check checks apps and records the time" {
+  box_age_days 1
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  echo $(($(date +%s) - 20 * 3600)) >"$(state_dir)/last-app-check"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
+  [ "$(cat "$(state_dir)/last-app-check")" -gt $(($(date +%s) - 60)) ]
+}
+
+@test "--force checks apps even right after a check" {
+  box_age_days 1
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  date +%s >"$(state_dir)/last-app-check"
+  export STUB_RUNNING="signal-desktop claude-desktop"
+  run_update --force
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" == *"--download-only signal-desktop"* ]]
+}
+
+@test "a garbled app-check time counts as never checked" {
+  box_age_days 1
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  echo "not a number" >"$(state_dir)/last-app-check"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
+}
+
+@test "a skipped rebuild still checks apps when the daily check is due" {
+  box_age_days 7
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping rebuild:"* ]]
+  [[ "$(calls)" == *"--download-only signal-desktop"* ]]
+  run_update
+  [ "$(count_calls 'download-only signal-desktop')" -eq 1 ]
+}
+
 # --- in-place upgrades of closed apps ---------------------------------------
 
 @test "apt lists are refreshed in the box before checking versions" {
@@ -760,24 +939,168 @@ assert_no_rebuild() {
   run_update
   [ "$status" -eq 0 ]
   [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
-  [[ "$(calls)" == *"distrobox enter apps -- sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade signal-desktop"* ]]
+  # From the launcher's cache, so a download made while it was open is used.
+  [[ "$(calls)" == *"distrobox enter apps -- sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dir::Cache::archives=/var/cache/appbox/archives --no-download install --only-upgrade signal-desktop"* ]]
   [ "$(cat "$STATE/installed/signal-desktop")" = "7.1.0" ]
 }
 
-@test "an open app with an update is left alone and gets one notification per version" {
+@test "an open app's update is only downloaded, with one notification per version" {
   candidate signal-desktop 7.1.0
   export STUB_RUNNING="signal-desktop"
   run_update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"signal-desktop 7.1.0 is available, but "*"(pid $STUB_APP_PID) is running; leaving 7.0.0"* ]]
-  [[ "$(calls)" != *"--only-upgrade"* ]]
-  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Signal 7.1.0 is ready Quit Signal (tray > Quit)"* ]]
+  [[ "$output" == *"signal-desktop 7.1.0 is downloaded, but "*"(pid $STUB_APP_PID) is running; it waits for the next start"* ]]
+  # Downloaded into the launcher's cache; the installed version is untouched.
+  [[ "$(calls)" == *"-- sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dir::Cache::archives=/var/cache/appbox/archives install --only-upgrade --download-only signal-desktop"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+  [ "$(cat "$STATE/downloaded/signal-desktop")" = 7.1.0 ]
+  [[ "$(calls)" == *"notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox Signal 7.1.0 is ready It installs on the daily check after Signal is closed (tray > Quit)."* ]]
   [ -e "$(state_dir)/offered-signal-desktop-7.1.0" ]
+  app_check_due
   run_update
   [ "$(count_calls 'Signal 7.1.0 is ready')" -eq 1 ]
   candidate signal-desktop 7.2.0
+  app_check_due
   run_update
   [ "$(count_calls 'Signal 7.2.0 is ready')" -eq 1 ]
+}
+
+@test "with a launcher that runs launch, the notice says restarting the app installs it" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="signal-desktop"
+  mkdir -p "$HOME/.local/share/applications"
+  echo "Exec=/usr/bin/distrobox-enter  -n apps  --   /usr/libexec/appbox/launch signal-desktop -- /opt/Signal/signal-desktop  %U" \
+    >"$HOME/.local/share/applications/apps-signal-desktop.desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" == *"Signal 7.1.0 is ready It installs the next time Signal starts: quit it (tray > Quit) and open it again."* ]]
+}
+
+@test "another app's launch line does not count for this one" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="signal-desktop"
+  mkdir -p "$HOME/.local/share/applications"
+  echo "Exec=/usr/bin/distrobox-enter  -n apps  --   /usr/libexec/appbox/launch claude-desktop -- claude-desktop %U" \
+    >"$HOME/.local/share/applications/apps-com.anthropic.Claude.desktop"
+  run_update
+  [[ "$(calls)" == *"Signal 7.1.0 is ready It installs on the daily check after Signal is closed"* ]]
+}
+
+@test "the launcher's download directory is made before downloading" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  local made fetched
+  made=$(grep -n 'mkdir -p /var/cache/appbox/archives/partial' "$CALLS" | cut -d: -f1)
+  fetched=$(grep -n -- '--download-only' "$CALLS" | cut -d: -f1)
+  [ -n "$made" ] && [ "$made" -lt "$fetched" ]
+}
+
+@test "a failed download is retried later, without a notification, and the other app is still checked" {
+  candidate signal-desktop 7.1.0
+  candidate claude-desktop 1.1.0
+  export STUB_RUNNING="claude-desktop" STUB_APT_DOWNLOAD_EXIT=100
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Downloading claude-desktop 1.1.0 failed; retrying on the next check"* ]]
+  [[ "$(calls)" != *"Claude 1.1.0 is ready"* ]]
+  [ ! -e "$(state_dir)/offered-claude-desktop-1.1.0" ]
+  # The closed app is checked too; its download failed as well, so nothing
+  # is installed without a download.
+  [[ "$output" == *"Downloading signal-desktop 7.1.0 failed; retrying on the next check"* ]]
+  [[ "$output" != *"Upgrading signal-desktop"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+}
+
+@test "upgrading a closed app then removes the downloads that are installed now" {
+  candidate signal-desktop 7.1.0
+  run_update
+  [ "$status" -eq 0 ]
+  local upgraded cleaned
+  upgraded=$(grep -n -- '--only-upgrade signal-desktop' "$CALLS" | cut -d: -f1)
+  cleaned=$(grep -n -F -- "-- sudo sh -c for f in" "$CALLS" | cut -d: -f1)
+  [ -n "$upgraded" ] && [ -n "$cleaned" ] && [ "$upgraded" -lt "$cleaned" ]
+  grep -F -- "-- sudo sh -c for f in" "$CALLS" | grep -q ' sh /var/cache/appbox/archives$'
+}
+
+@test "the cache clean-up removes installed downloads and keeps pending ones" {
+  local cache="$SANDBOX/cache" bin="$SANDBOX/cleanbin" script
+  mkdir -p "$cache" "$bin"
+  touch "$cache/signal-desktop_7.1.0_amd64.deb" "$cache/libfoo_1%3a2.0_amd64.deb" \
+    "$cache/claude-desktop_1.1.0_amd64.deb" "$cache/notes.txt"
+  # dpkg-query: signal-desktop 7.1.0 and libfoo 1:2.0 are installed, Claude is still 1.0.0.
+  # shellcheck disable=SC2016 # $4 is the stub's own argument
+  printf '#!/bin/sh\ncase "$4" in signal-desktop) echo 7.1.0 ;; libfoo) echo 1:2.0 ;; claude-desktop) echo 1.0.0 ;; esac\n' >"$bin/dpkg-query"
+  chmod +x "$bin/dpkg-query"
+  script=$(sed -n "s/^clean_cache_sh='\(.*\)'$/\1/p" "$REPO/host/appbox-update")
+  [ -n "$script" ]
+  PATH="$bin:$PATH" sh -c "$script" sh "$cache"
+  [ ! -e "$cache/signal-desktop_7.1.0_amd64.deb" ]
+  [ ! -e "$cache/libfoo_1%3a2.0_amd64.deb" ]
+  [ -e "$cache/claude-desktop_1.1.0_amd64.deb" ]
+  [ -e "$cache/notes.txt" ]
+}
+
+@test "a closed app is downloaded first, then installed from the download under the launcher's lock" {
+  candidate signal-desktop 7.1.0
+  run_update
+  [ "$status" -eq 0 ]
+  local fetched installed
+  fetched=$(grep -n -- '--download-only signal-desktop' "$CALLS" | cut -d: -f1)
+  installed=$(grep -n -- '--no-download install --only-upgrade signal-desktop' "$CALLS" | cut -d: -f1)
+  [ -n "$fetched" ] && [ -n "$installed" ] && [ "$fetched" -lt "$installed" ]
+  # It checked again that the app is closed, after a pause, before installing.
+  [ "$(grep -n '^sleep 2$' "$CALLS" | cut -d: -f1)" -lt "$installed" ]
+  [ "$(count_calls 'pgrep -x signal-desktop')" -eq 2 ]
+}
+
+@test "the closed-app install waits while the launcher holds the lock" {
+  candidate signal-desktop 7.1.0
+  mkdir -p "$(state_dir)"
+  # Held by a launch; released after a moment, as a launch would.
+  (exec 7>>"$(state_dir)/launch.lock"; flock 7; sleep 3) &
+  local holder=$!
+  /usr/bin/sleep 0.5
+  run_update
+  wait "$holder"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.1.0 ]
+}
+
+@test "a closed app whose lock never frees waits for the next check" {
+  candidate signal-desktop 7.1.0
+  # shellcheck disable=SC2016 # expanded by the stub when it runs
+  printf '#!/usr/bin/env bash\necho "flock $*" >>"$STUB_CALLS"\nexit 1\n' >"$STUBS/flock"
+  chmod +x "$STUBS/flock"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not get $(state_dir)/launch.lock; signal-desktop 7.1.0 waits for the next check"* ]]
+  [[ "$(calls)" == *"flock -w 600 8"* ]]
+  [[ "$(calls)" != *"--no-download"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+}
+
+@test "an app opened while its install waited for the lock is not installed over" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING_AFTER_SLEEP="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"started meanwhile; signal-desktop 7.1.0 waits for the next start"* ]]
+  [[ "$(calls)" != *"--no-download"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+  [[ "$(calls)" == *"Signal 7.1.0 is ready"* ]]
+}
+
+@test "an update its launcher installed while the install waited for the lock is not offered" {
+  candidate signal-desktop 7.1.0
+  export STUB_INSTALLED_AFTER_SLEEP="signal-desktop 7.1.0" STUB_RUNNING_AFTER_SLEEP="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"signal-desktop 7.1.0 was installed meanwhile (by its launcher)"* ]]
+  [[ "$(calls)" != *"--no-download"* ]]
+  [[ "$(calls)" != *"Signal 7.1.0 is ready"* ]]
 }
 
 @test "only the open app is held back; the closed one is upgraded" {
@@ -787,8 +1110,9 @@ assert_no_rebuild() {
   run_update
   [ "$status" -eq 0 ]
   [[ "$output" == *"Upgrading signal-desktop 7.0.0 -> 7.1.0"* ]]
-  [[ "$output" == *"claude-desktop 1.1.0 is available, but "*"is running; leaving 1.0.0"* ]]
-  [[ "$(calls)" != *"--only-upgrade claude-desktop"* ]]
+  [[ "$output" == *"claude-desktop 1.1.0 is downloaded, but "*"is running; it waits for the next start"* ]]
+  [[ "$(calls)" != *"install --only-upgrade claude-desktop"* ]]
+  [ "$(cat "$STATE/installed/claude-desktop")" = 1.0.0 ]
   [[ "$(calls)" == *"Claude 1.1.0 is ready"* ]]
   # The per-app check asks about that one app only.
   [[ "$(calls)" == *"pgrep -x claude-desktop"$'\n'* ]]
@@ -903,7 +1227,7 @@ assert_no_rebuild() {
   box_age_days 14
   export STUB_RUNNING="signal-desktop"
   run_update --force
-  [[ "$(calls)" == *"Quit Signal, Claude and foo-app (tray > Quit)"* ]]
+  [[ "$(calls)" == *"after Signal, Claude and foo-app are closed (tray > Quit)"* ]]
   box_age_days 7
   export STUB_RUNNING=""
   run_update --force

@@ -39,6 +39,8 @@ const REAL = [
     'docs/risk-tiers.md',
     'scripts/appbox.sh',
     'scripts/claude-desktop-sync',
+    'scripts/appbox-launch',
+    'scripts/appbox-make-launchers',
     'ContainerFiles/appbox',
     'packages/appbox.packages',
     'host/appbox-update',
@@ -662,8 +664,15 @@ test('host: the updater must pull, verify, re-check, pin and recreate in order',
 
 test('host: in-place upgrades must check that the app is closed first', () => {
     const h = 'host/appbox-update';
-    const body = edit(h, 'if running="$(app_running_in_box "${pkg}")"; then', 'if false; then');
-    assert.ok(has(run({ [h]: body }), /"host-upgrade": the per-app is-it-open check is missing/));
+    // The check that guards the install is the one under the launcher's lock,
+    // right before it. Without it, the only per-app check left (whether to
+    // offer a download) comes after the install, so the install is out of
+    // order.
+    const body = edit(h, 'if running="$(app_running_in_box "${pkg}" 8>&-)"; then', 'if false; then');
+    assert.ok(has(run({ [h]: body }), /"host-upgrade": the in-place upgrade of a closed app is out of order/));
+    const noCheck = body.replace('if running="$(app_running_in_box "${pkg}")"; then', 'if false; then');
+    assert.notEqual(noCheck, body, 'fixture edit did not apply');
+    assert.ok(has(run({ [h]: noCheck }), /"host-upgrade": the per-app is-it-open check is missing/));
 });
 
 test('init hook: never upgrade, always end with exit 0, no errexit', () => {

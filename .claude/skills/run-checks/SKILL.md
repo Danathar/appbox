@@ -9,7 +9,7 @@ Run from the repo root of your own clone, never from the checkout an enrolled
 machine's timer runs from (`~/claude/appbox` on an enrolled machine).
 
 ```sh
-shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync
+shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers
 bats tests/unit
 node --test scripts/tests .claude/hooks/tests
 actionlint                         # when .github/workflows/ changed
@@ -19,7 +19,7 @@ git diff --name-only origin/main...HEAD | xargs grep -nP '\x{2014}'   # no em da
 
 Without a local shellcheck, use the container from
 `docs/working-on-the-repo.md`:
-`podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync`.
+`podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers`.
 
 When the change touches the image (`ContainerFiles/`, `scripts/appbox.sh`,
 `scripts/claude-desktop-sync`, `packages/`, `keys/`), the end-to-end checks in

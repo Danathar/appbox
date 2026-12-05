@@ -16,6 +16,8 @@
         "files": [
             "scripts/appbox.sh",
             "scripts/claude-desktop-sync",
+            "scripts/appbox-launch",
+            "scripts/appbox-make-launchers",
             "ContainerFiles/appbox",
             "host/appbox-update",
             "host/install",
@@ -89,6 +91,15 @@
     "initHooks": [
         {
             "file": "scripts/claude-desktop-sync",
+            "forbiddenPattern": "\\b(?:upgrade|dist-upgrade|full-upgrade)\\b|--only-upgrade",
+            "lastCommand": "exit 0",
+            "forbiddenShellOptions": [
+                "^\\s*set\\s+-[a-zA-Z]*e",
+                "^\\s*set\\s+-o\\s+errexit"
+            ]
+        },
+        {
+            "file": "scripts/appbox-make-launchers",
             "forbiddenPattern": "\\b(?:upgrade|dist-upgrade|full-upgrade)\\b|--only-upgrade",
             "lastCommand": "exit 0",
             "forbiddenShellOptions": [
