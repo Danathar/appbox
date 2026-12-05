@@ -183,8 +183,7 @@ fi
 # aurora-think on 2026-12-04, while a test that named Konsole was kept).
 # install_notify_entry puts the hidden host/appbox.desktop in place for that.
 notify() {
-    notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox \
-        "$@" 2> /dev/null || true
+    notify-send -a appbox -i system-software-update -h string:desktop-entry:appbox "$@" 2> /dev/null || true
 }
 
 # Copy host/appbox.desktop to the user's applications directory when it is
@@ -192,7 +191,6 @@ notify() {
 # first notification of this run already matches it. Best effort: nothing
 # here may fail the run.
 notify_entry="${XDG_DATA_HOME:-${HOME}/.local/share}/applications/appbox.desktop"
-
 install_notify_entry() {
     local src="${repo_dir}/host/appbox.desktop"
     [ -f "${src}" ] || return 0
