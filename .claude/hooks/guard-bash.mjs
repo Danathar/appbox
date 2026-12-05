@@ -568,6 +568,38 @@ function systemdRunLongOption(name) {
  * (it may or may not take a value), so at is -1 (any word may be the
  * command) and env may be short.
  */
+// flatpak-spawn's options that take a value (GLib reads `--name value` and
+// `--name=value`, and no prefix of a name), and those that take none.
+const FLATPAK_SPAWN_VALUE_OPTIONS = new Set([
+    '--forward-fd', '--env', '--unset-env', '--directory', '--sandbox-expose', '--sandbox-expose-ro',
+    '--sandbox-expose-path', '--sandbox-expose-path-ro', '--sandbox-flag', '--app-path', '--usr-path',
+]);
+const FLATPAK_SPAWN_FLAGS = new Set([
+    '--host', '--clear-env', '--latest-version', '--no-network', '--watch-bus', '--expose-pids', '--share-pids',
+    '--sandbox', '--verbose', '-v',
+]);
+
+/**
+ * The words flatpak-spawn reads as its own options, before the command it
+ * starts. Behind an option this cannot read every word is returned, since
+ * any of them may still be an option.
+ */
+export function flatpakSpawnOptionWords(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--') return args.slice(0, i);
+        if (!a.startsWith('-')) return args.slice(0, i);
+        const eq = a.indexOf('=');
+        const name = eq === -1 ? a : a.slice(0, eq);
+        if (FLATPAK_SPAWN_VALUE_OPTIONS.has(name)) {
+            if (eq === -1) i++;
+            continue;
+        }
+        if (!FLATPAK_SPAWN_FLAGS.has(a)) return args;
+    }
+    return args;
+}
+
 export function systemdRunCommandStart(args) {
     const env = [];
     const unsure = () => ({ at: -1, sure: false, env });
@@ -1648,6 +1680,24 @@ function checkSegment(words, state) {
         // system()) is run by that program, so it is checked as started by
         // systemd-run; one in an option (`--unit=git`) is only data.
         return r ?? checkUnlistedProgram(w, inlineEnv, sure ? state : inner, stdinFrom, inner, at === -1 ? w.length : at + 1);
+    }
+    if (cmd === 'flatpak-spawn') {
+        // --directory, --env, --unset-env and --clear-env change the folder or
+        // environment the command runs with, which the checks of its operands
+        // and of git's settings environment do not account for.
+        if (flatpakSpawnOptionWords(args).some((a) => /^--(?:directory|env|unset-env|clear-env)(?:=|$)/.test(a))) {
+            return block(
+                'Blocked: `flatpak-spawn --directory`, `--env`, `--unset-env` and `--clear-env` change the folder or ' +
+                    'environment the command runs with, outside what this gate checks. Run the command directly from the project.'
+            );
+        }
+        // Look through to the command it runs, wherever it starts.
+        const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
+        const r = at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
+        // The first match alone can be a decoy option value or miss a quoted
+        // command (`script -qc 'git diff ...'`), so every word naming a checked
+        // command, and every command string a word carries, is checked too.
+        return r ?? checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
     }
     if (READERS.has(cmd)) return null;
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);

@@ -913,6 +913,46 @@ test('systemd-run may not start a directory-gated command', () => {
     assert.match(checkCommand("flatpak-spawn --host script -qc 'git diff -- .env' /dev/null")?.reason ?? '', /secret file \.env/);
 });
 
+test('flatpak-spawn looks through to the command it runs', () => {
+    // A machine script or a variable standing for a command is refused behind flatpak-spawn as when run directly.
+    for (const command of [
+        'flatpak-spawn --host appbox-update',
+        'flatpak-spawn --host "$X"',
+        'X=host/appbox-update; flatpak-spawn --host "$X"',
+        'flatpak-spawn --host host/appbox-update',
+    ]) {
+        assert.notEqual(checkCommand(command), null, command);
+    }
+});
+
+test('flatpak-spawn may not change the folder or environment of the command it runs', () => {
+    for (const command of [
+        'flatpak-spawn --host --directory=/home/u/.config/gh git diff -- x hosts.yml',
+        'flatpak-spawn --host --directory /home/u/.config/gh git diff -- x hosts.yml',
+        'flatpak-spawn --host --env=HOME=/tmp git diff',
+        'flatpak-spawn --host --env HOME=/tmp git diff',
+        'flatpak-spawn --host --unset-env=GIT_CONFIG_COUNT git status',
+        'flatpak-spawn --host --clear-env git status',
+        // A value option read in its separate form does not hide a later option.
+        'flatpak-spawn --forward-fd 3 --host --env=HOME=/tmp true',
+        // Behind an option this cannot read every word may be an option.
+        'flatpak-spawn --frob x --directory=/tmp true',
+    ]) {
+        const reason = checkCommand(command)?.reason ?? '';
+        assert.match(reason, /flatpak-spawn --directory/, command);
+        assert.match(reason, /Run the command directly from the project\./, command);
+    }
+    for (const command of [
+        'flatpak-spawn --host --watch-bus true',
+        // Words of the started command are its own arguments.
+        'flatpak-spawn --host echo --env=HOME=/tmp',
+        'flatpak-spawn --host -- echo --directory=/tmp',
+        'flatpak-spawn --host --forward-fd=3 echo hi',
+    ]) {
+        assert.equal(checkCommand(command), null, command);
+    }
+});
+
 test('systemd-run with only options, or nothing after --, starts no command', () => {
     assert.deepEqual(systemdRunCommandStart(['--user', '-E', 'A=1', '--wait']), { at: -1, sure: true, env: ['A=1'] });
     assert.deepEqual(systemdRunCommandStart(['--user', '--']), { at: -1, sure: true, env: [] });
@@ -999,6 +1039,10 @@ test('systemd-run may not add an Exec* command through a property', () => {
         // An option the reader cannot read leaves every word a possible Exec* property value.
         "systemd-run --user --frob -p 'ExecStartPre=/usr/bin/git status' true",
         "systemd-run --user --frob 'ExecStartPre=/usr/bin/git status' true",
+        // With no command the property is the last option word.
+        "systemd-run --user -S -p 'ExecStartPre=/usr/bin/git diff -- .bashrc .profile'",
+        // A property value joined to -p behind another flag.
+        'systemd-run --user -PpExecStartPre=/usr/bin/git\\ status true',
     ]) {
         const reason = checkCommand(command)?.reason ?? '';
         assert.match(reason, /systemd-run -p Exec\.\.\.=/, command);
@@ -1009,6 +1053,8 @@ test('systemd-run may not add an Exec* command through a property', () => {
         // A word of the started command is its own argument, not a property.
         "systemd-run --user echo ExecStartPre=x",
         "systemd-run --user -P echo -p ExecStartPre=x",
+        // An option value that only contains Exec is not a property.
+        'systemd-run --user --description=noExec true',
     ]) {
         assert.equal(checkCommand(command), null, command);
     }
