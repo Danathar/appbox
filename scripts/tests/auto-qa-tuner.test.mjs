@@ -129,6 +129,14 @@ test('a single last-attempt save, or a failure on every attempt, does not raise 
     assert.match(outage.notes.join('\n'), /4 run\(s\) with an operation that failed every attempt/);
 });
 
+test('one operation saved by the last attempt is enough for its run to count', () => {
+    // The nightly records several operations per run; the others succeeded first time.
+    const mixed = (i) => (i < 2 ? [op('inspect', 1), op('cosign-verify', 1), op('pull', 3)] : okOps());
+    const r = propose(tuning({ age: 2 }), runs(10, { ops: mixed }));
+    assert.deepEqual(r.changes.map((c) => [c.key, c.from, c.to]), [['network_retries', 2, 3]]);
+    assert.match(r.notes.join('\n'), /2 run\(s\) saved only by the last of the 3 attempts now allowed/);
+});
+
 test('after a raise, the nights that caused it do not raise retries again (#205)', () => {
     // Two nights under network_retries 1 succeeded on attempt 2 of 2.
     const history = runs(10, { ops: (i) => (i < 2 ? [op('pull', 2, 2)] : [op('pull', 1, 2)]) });
