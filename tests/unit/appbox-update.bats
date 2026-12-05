@@ -1093,6 +1093,16 @@ assert_no_rebuild() {
   [[ "$(calls)" == *"Signal 7.1.0 is ready"* ]]
 }
 
+@test "an update its launcher installed while the install waited for the lock is not offered" {
+  candidate signal-desktop 7.1.0
+  export STUB_INSTALLED_AFTER_SLEEP="signal-desktop 7.1.0" STUB_RUNNING_AFTER_SLEEP="signal-desktop"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"signal-desktop 7.1.0 was installed meanwhile (by its launcher)"* ]]
+  [[ "$(calls)" != *"--no-download"* ]]
+  [[ "$(calls)" != *"Signal 7.1.0 is ready"* ]]
+}
+
 @test "only the open app is held back; the closed one is upgraded" {
   candidate signal-desktop 7.1.0
   candidate claude-desktop 1.1.0

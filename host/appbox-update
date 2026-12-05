@@ -440,6 +440,15 @@ install_closed_app() {
     # The launcher starts its app right after it lets go of the lock; give a
     # click that just let go time for the app to show up.
     sleep 2
+    # A launch that held the lock first may have installed this version
+    # already; then there is nothing to install or to offer.
+    # shellcheck disable=SC2016 # ${Version} is a dpkg-query field, not a shell variable
+    if [ "$(in_box dpkg-query -W -f '${Version}' "${pkg}" 2> /dev/null 8>&-)" = "${candidate}" ]; then
+        echo "${pkg} ${candidate} was installed meanwhile (by its launcher)"
+        exec 8>&-
+        rm -f "${state_dir}/offered-${pkg}-"*
+        return 0
+    fi
     if running="$(app_running_in_box "${pkg}" 8>&-)"; then
         echo "${running} started meanwhile; ${pkg} ${candidate} waits for the next start"
         exec 8>&-
