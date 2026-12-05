@@ -129,6 +129,35 @@ test('a single last-attempt save, or a failure on every attempt, does not raise 
     assert.match(outage.notes.join('\n'), /4 run\(s\) with an operation that failed every attempt/);
 });
 
+test('after a raise, the nights that caused it do not raise retries again (#205)', () => {
+    // Two nights under network_retries 1 succeeded on attempt 2 of 2.
+    const history = runs(10, { ops: (i) => (i < 2 ? [op('pull', 2, 2)] : [op('pull', 1, 2)]) });
+    const first = propose(tuning({ age: 2, retries: 1 }), history);
+    assert.deepEqual(first.changes.map((c) => [c.key, c.from, c.to]), [['network_retries', 1, 2]]);
+    // The proposal is applied and the same nights are still in the window.
+    const second = propose(first.proposed, history);
+    assert.deepEqual(second.changes, []);
+    assert.match(second.notes.join('\n'), /0 run\(s\) saved only by the last of the 3 attempts now allowed/);
+});
+
+test('only saves recorded under the current retry setting count toward a raise', () => {
+    // The current setting is retries 2, so 3 attempts; the older nights ran under a lower and a higher setting.
+    const older = (i) => (i < 2 ? [op('pull', 2, 2)] : i < 4 ? [op('pull', 4, 4)] : okOps());
+    assert.deepEqual(propose(tuning({ age: 2 }), runs(10, { ops: older })).changes, []);
+    // One save under the current setting plus the older ones is still only one.
+    const oneNew = (i) => (i === 0 ? [op('pull', 3)] : i < 3 ? [op('pull', 2, 2)] : okOps());
+    assert.deepEqual(propose(tuning({ age: 2 }), runs(10, { ops: oneNew })).changes, []);
+    // Two saves under the current setting raise it, whatever older nights are in the window.
+    const twoNew = (i) => (i < 2 ? [op('pull', 3)] : i < 4 ? [op('pull', 2, 2)] : okOps());
+    const r = propose(tuning({ age: 2 }), runs(10, { ops: twoNew }));
+    assert.deepEqual(r.changes.map((c) => [c.key, c.from, c.to]), [['network_retries', 2, 3]]);
+    assert.match(r.changes[0].why, /^2 run\(s\) succeeded only on the last allowed attempt$/);
+    // With no retries allowed, succeeding on the only attempt is not a save.
+    const none = tuning({ age: 2, retries: 0 });
+    none.nightly.network_retries.min = 0;
+    assert.deepEqual(propose(none, runs(10, { ops: () => [op('pull', 1, 1)] })).changes, []);
+});
+
 test('retries go down after enough clean runs, never below min, never above max', () => {
     const down = propose(tuning({ age: 2 }), runs(14));
     assert.deepEqual(down.changes.map((c) => [c.key, c.from, c.to]), [['network_retries', 2, 1]]);
