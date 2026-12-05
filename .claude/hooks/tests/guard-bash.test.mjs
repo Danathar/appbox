@@ -638,6 +638,13 @@ const blocked = [
     ['systemd-run --user --working-directory=/tmp git log -1', /`systemd-run` starts its command outside the checkout/],
     ['systemd-run --user --description cat git log -1', /`systemd-run` starts its command outside the checkout/],
     ["systemd-run --user script -qc 'git log -1'", /`systemd-run` starts its command outside the checkout/],
+    ['systemd-run --user actionlint', /`systemd-run` starts its command outside the checkout, so `actionlint`/],
+    ['flatpak-spawn --host actionlint -color', /`flatpak-spawn` starts its command outside the checkout, so `actionlint`/],
+    ['bwrap --bind / / --chdir /tmp /usr/bin/actionlint', /`bwrap` starts its command outside the checkout, so `actionlint`/],
+    ['systemd-run --user --description cat actionlint', /`systemd-run` starts its command outside the checkout, so `actionlint`/],
+    ["systemd-run --user script -qc 'actionlint -color'", /`systemd-run` starts its command outside the checkout, so `actionlint`/],
+    // and behind any other program the hook does not list, its options are read
+    ['setarch x86_64 actionlint -shellcheck=host/install', /actionlint -shellcheck/],
     // a command an Exec* unit property runs is checked too
     ["systemd-run --user -p 'ExecStartPre=git log -p -1' true", /`systemd-run` starts its command outside the checkout/],
     ["systemd-run --user '--property=ExecStopPost=-git log -1' true", /`systemd-run` starts its command outside the checkout/],

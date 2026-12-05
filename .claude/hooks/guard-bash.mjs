@@ -827,6 +827,7 @@ const REMOVERS_LIST = ['rm', 'rmdir', 'shred', 'unlink', 'mv', 'truncate'];
 const LOOKTHROUGH = new Set([
     'git', 'node', 'nodejs', ...SHELLS, 'eval', 'source', 'bats', 'systemctl', 'systemd-run', 'flatpak-spawn', 'toolbox',
     'rpm-ostree', 'bootc', ...PRIVILEGE, ...DISTROBOX_NAMES, ...ENGINES, ...APT, ...KILLERS, ...REMOVERS_LIST,
+    'actionlint',
 ]);
 
 const isBoxName = (a) => a === BOX || a === `${BOX}:latest`;
