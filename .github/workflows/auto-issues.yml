@@ -189,6 +189,8 @@ jobs:
               "$next" \
               "" \
               "\`.github/workflows/auto-issues.yml\` opened this issue. It comments here on each further failure and closes the issue when the next run on \`$DEFAULT_BRANCH\` passes." \
+              "" \
+              "<!-- hive:closes-on-next-run -->" \
               | gh issue create --repo "$REPO" --title "$title" --body-file -
             echo "$WORKFLOW failed; opened a tracking issue."
           fi
