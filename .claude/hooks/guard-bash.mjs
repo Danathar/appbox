@@ -563,11 +563,12 @@ function systemdRunLongOption(name) {
  * How systemd-run reads its arguments: { at, sure, env }. at is where the
  * command it starts begins, -1 when there is none. env lists the values of
  * its --setenv/-E options. sure is false when an option could not be read
- * (it may or may not take a value), so at is a guess and env may be short.
+ * (it may or may not take a value), so at is -1 (any word may be the
+ * command) and env may be short.
  */
 export function systemdRunCommandStart(args) {
     const env = [];
-    const unsure = (i) => ({ at: args.findIndex((x, j) => j > i && !x.startsWith('-')), sure: false, env });
+    const unsure = () => ({ at: -1, sure: false, env });
     for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (a === '--') return { at: i + 1 < args.length ? i + 1 : -1, sure: true, env };
@@ -575,7 +576,7 @@ export function systemdRunCommandStart(args) {
         if (a.startsWith('--')) {
             const eq = a.indexOf('=');
             const name = systemdRunLongOption(eq === -1 ? a : a.slice(0, eq));
-            if (name === null) return unsure(i);
+            if (name === null) return unsure();
             if (!SYSTEMD_RUN_VALUE_OPTIONS.has(name)) continue;
             const value = eq === -1 ? args[++i] : a.slice(eq + 1);
             if (name === '--setenv') env.push(value ?? '');
@@ -587,7 +588,7 @@ export function systemdRunCommandStart(args) {
                 if (a[k] === 'E') env.push(value ?? '');
                 break;
             }
-            if (!SYSTEMD_RUN_FLAG_SHORT.includes(a[k])) return unsure(i);
+            if (!SYSTEMD_RUN_FLAG_SHORT.includes(a[k])) return unsure();
         }
     }
     return { at: -1, sure: true, env };
@@ -1181,7 +1182,7 @@ const FILE_OPERAND_PROGRAMS = new Set([
  * checked command is checked from there to the end of the segment, and each
  * command string a word carries is checked as a command line of its own.
  */
-function checkUnlistedProgram(w, inlineEnv, state, stdinFrom) {
+function checkUnlistedProgram(w, inlineEnv, state, stdinFrom, stringState = state, stringFrom = 0) {
     const cmd = basename(w[0]);
     if (ARGUMENT_ONLY_PROGRAMS.has(w[0])) return null;
     // A machine script named behind this program is read as the command it runs
@@ -1211,7 +1212,7 @@ function checkUnlistedProgram(w, inlineEnv, state, stdinFrom) {
                 const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some((piece) => piece && (namesCheckedCommand(piece) || namesScript(piece)));
                 const segments = tokenize(text);
                 if (!names(text) && !names(unquoted(text)) && !segments.some((seg) => seg.length && builtCommandName(seg[0], true) !== null)) continue;
-                refusal = checkCommand(text, Object.create(state));
+                refusal = checkCommand(text, Object.create(n >= stringFrom ? stringState : state));
                 if (refusal) break;
             }
         }
@@ -1625,18 +1626,11 @@ function checkSegment(words, state) {
         // Once every option is read, the words after the command are its own
         // arguments and option values are data, checked as for any other
         // program. An option this cannot read may take a value or not, so then
-        // every word is treated as a command systemd-run may start.
-        return r ?? checkUnlistedProgram(w, inlineEnv, sure ? state : inner, stdinFrom);
-    }
-    if (cmd === 'flatpak-spawn') {
-        // Look through to the command it runs, wherever it starts.
-        const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
-        const r = at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
-        // The first match alone can be a decoy option value (`--description cat
-        // git diff`) or miss a quoted command (`script -qc 'git diff ...'`), so
-        // every word naming a checked command, and every command string a word
-        // carries, is checked too.
-        return r ?? checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
+        // every word is treated as a command systemd-run may start. A command
+        // string carried by a word of the started command (sed's `e`, awk's
+        // system()) is run by that program, so it is checked as started by
+        // systemd-run; one in an option (`--unit=git`) is only data.
+        return r ?? checkUnlistedProgram(w, inlineEnv, sure ? state : inner, stdinFrom, inner, at === -1 ? w.length : at + 1);
     }
     if (READERS.has(cmd)) return null;
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);

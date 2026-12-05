@@ -42,6 +42,13 @@
             "original": "left <= 0",
             "replacement": "left < 0",
             "reason": "Equivalent in what is counted: left is exactly 0 only when the check lands on the deadline millisecond; the group then starts and a 0 ms timer cuts it at once, and a cut group's mutants are not counted, same as a group that is not run."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "StringLiteral",
+            "original": "''",
+            "replacement": "\"Stryker was here!\"",
+            "reason": "Equivalent: the empty string is only tested against /^HOME=/ in the fallback for an unreadable option, and a non-empty placeholder does not match it either, so a missing next word is refused or allowed the same way."
         }
     ]
 }

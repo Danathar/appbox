@@ -868,10 +868,22 @@ test('systemd-run may not start a directory-gated command', () => {
         // A decoy option value naming a reader, and a command quoted for a program the hook does not check.
         'systemd-run --user -P --description cat git diff -- .bashrc .profile',
         "systemd-run --user -P script -qc 'git diff -- .bashrc .profile' /dev/null",
+        'systemd-run --user -P --unit rm git diff -- .bashrc .profile',
+        'systemd-run --user -P --description cat --set=HOME=/tmp git diff',
+        'systemd-run --user -P --description cat node -e 1',
+        // A command string the started program runs (sed's `e`) is checked as started by systemd-run.
+        "systemd-run --user sed -n '1e git status' README.md",
+        "systemd-run --user -P --working-directory=/tmp sed -n '1e node x.js' README.md",
+        "systemd-run --user -P -p Environment=GIT_CONFIG_PARAMETERS=x sed -n '1e git status' README.md",
+        'systemd-run --user -P sed -n "1e bats tests/unit" README.md',
     ]) {
         const reason = checkCommand(command)?.reason ?? '';
-        assert.match(reason, /systemd-run starts `(?:git|node)` as a user service/, command);
-        assert.match(reason, /are outside what this gate checks/, command);
+        assert.match(reason, /systemd-run starts `(?:git|node|bats)` as a user service/, command);
+        assert.match(
+            reason,
+            /whose working directory and environment \(home folder by default, or --working-directory, -p WorkingDirectory=, --setenv, -E, -p Environment=\) are outside what this gate checks\./,
+            command
+        );
         assert.match(reason, /Run the command directly from the project/, command);
     }
     // An option systemd-run's reader does not know may take a value, so every later word may be the command.
@@ -884,6 +896,15 @@ test('systemd-run may not start a directory-gated command', () => {
         'systemd-run --user --unit=git true',
         'systemd-run --user -u git true',
         'systemd-run --user --description "git sync" true',
+        'systemd-run --user -P echo git',
+        // An option value that is the last word is not a command to start.
+        'systemd-run --user --description git',
+        'systemd-run --user --unit=git',
+        'systemd-run --user --description "git sync"',
+        // An option value that looks like HOME= is not an environment setting.
+        'systemd-run --user --unit HOME=x echo hi',
+        'systemd-run --user -u HOME=x echo hi',
+        'systemd-run --user --frob --description HOME=x true',
     ]) {
         assert.equal(checkCommand(command), null, command);
     }
@@ -900,11 +921,82 @@ test('systemd-run with only options, or nothing after --, starts no command', ()
     assert.deepEqual(systemdRunCommandStart(['--user', '--', 'git']), { at: 2, sure: true, env: [] });
 });
 
+test('systemd-run reads every option it knows, and gives up on any other', () => {
+    const valueLong = [
+        '--unit', '--property', '--description', '--slice', '--uid', '--gid', '--nice', '--working-directory', '--setenv',
+        '--machine', '--host', '--capsule', '--service-type', '--on-active', '--on-boot', '--on-startup', '--on-unit-active',
+        '--on-unit-inactive', '--on-calendar', '--path-property', '--socket-property', '--timer-property',
+    ];
+    const flagLong = [
+        '--user', '--system', '--scope', '--remain-after-exit', '--send-sighup', '--pty', '--pipe', '--quiet', '--collect',
+        '--wait', '--no-block', '--no-ask-password', '--same-dir', '--shell', '--on-clock-change', '--on-timezone-change',
+        '--slice-inherit', '--help', '--version',
+    ];
+    for (const option of valueLong) {
+        const env = option === '--setenv' ? ['git'] : [];
+        assert.deepEqual(systemdRunCommandStart([option, 'git', 'true']), { at: 2, sure: true, env }, option);
+        assert.deepEqual(systemdRunCommandStart([`${option}=git`, 'true']), { at: 1, sure: true, env }, option);
+    }
+    for (const option of flagLong) {
+        assert.deepEqual(systemdRunCommandStart([option, 'echo']), { at: 1, sure: true, env: [] }, option);
+    }
+    for (const letter of 'upEMHC') {
+        const env = letter === 'E' ? ['git'] : [];
+        assert.deepEqual(systemdRunCommandStart([`-${letter}`, 'git', 'true']), { at: 2, sure: true, env }, letter);
+        assert.deepEqual(systemdRunCommandStart([`-${letter}git`, 'true']), { at: 1, sure: true, env }, letter);
+    }
+    for (const letter of 'rtPqGSdh') {
+        assert.deepEqual(systemdRunCommandStart([`-${letter}`, 'echo']), { at: 1, sure: true, env: [] }, letter);
+    }
+    // A cluster of flags, then a value option with its value attached or in the next word.
+    assert.deepEqual(systemdRunCommandStart(['-Pq', 'echo']), { at: 1, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['-Pqu', 'x', 'echo']), { at: 2, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['-PqEHOME=1', 'echo']), { at: 1, sure: true, env: ['HOME=1'] });
+    assert.deepEqual(systemdRunCommandStart(['-PE', 'HOME=1', 'echo']), { at: 2, sure: true, env: ['HOME=1'] });
+    assert.deepEqual(systemdRunCommandStart(['-PEHOME=1', 'echo']), { at: 1, sure: true, env: ['HOME=1'] });
+    // Only --setenv and -E set the environment; the value of any other value option is not an assignment.
+    assert.deepEqual(systemdRunCommandStart(['--unit', 'HOME=1', 'echo']), { at: 2, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['-u', 'HOME=1', 'echo']), { at: 2, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['--setenv']), { at: -1, sure: true, env: [''] });
+    assert.deepEqual(systemdRunCommandStart(['-E']), { at: -1, sure: true, env: [''] });
+    // A long option may be abbreviated to a prefix that names one option, not to one that names several.
+    assert.deepEqual(systemdRunCommandStart(['--descr', 'git', 'true']), { at: 2, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['--slice-i', 'echo']), { at: 1, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['--slic', 'git', 'true']), { at: -1, sure: false, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['--s', 'git', 'true']), { at: -1, sure: false, env: [] });
+    // The first word that is not an option, or a lone `-`, is the command.
+    assert.deepEqual(systemdRunCommandStart(['echo', 'git']), { at: 0, sure: true, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['--user', '-', 'echo']), { at: 1, sure: true, env: [] });
+    // An option this does not know leaves the start unknown.
+    assert.deepEqual(systemdRunCommandStart(['--frob', 'echo', 'git']), { at: -1, sure: false, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['-Z', 'echo', 'git']), { at: -1, sure: false, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['-PZ', 'echo', 'git']), { at: -1, sure: false, env: [] });
+    assert.deepEqual(systemdRunCommandStart(['-E', 'HOME=1', '--ignore-failure', 'echo']), { at: -1, sure: false, env: ['HOME=1'] });
+});
+
+test('systemd-run behind an option it does not know is checked as starting every word', () => {
+    assert.match(checkCommand('systemd-run --user --frob echo git')?.reason ?? '', /systemd-run starts `git`/);
+    assert.match(checkCommand('systemd-run --user -Z echo git')?.reason ?? '', /systemd-run starts `git`/);
+    // A lone `-` is the command, so what follows is its arguments.
+    assert.match(checkCommand('systemd-run --user - echo git')?.reason ?? '', /systemd-run starts `git`/);
+    assert.equal(checkCommand('systemd-run --user -Pq echo git'), null);
+    assert.equal(checkCommand('systemd-run --user --descr git true'), null);
+    assert.equal(checkCommand('systemd-run --user --slice git true'), null);
+});
+
 test('systemd-run may not replace HOME for the command it starts', () => {
     // getopt_long takes a unique prefix of a long option (`--set`, `--sete`), and an unreadable option leaves HOME= anywhere refused.
-    for (const option of ['--setenv=HOME=/tmp', '--setenv HOME=/tmp', '-E HOME=/tmp', '-EHOME=/tmp', '-PE HOME=/tmp', '-PEHOME=/tmp', '--set=HOME=/tmp', '--sete HOME=/tmp', '--frob -E HOME=/tmp']) {
+    for (const option of ['--setenv=HOME=/tmp', '--setenv HOME=/tmp', '-E HOME=/tmp', '-EHOME=/tmp', '-PE HOME=/tmp', '-PEHOME=/tmp', '--set=HOME=/tmp', '--sete HOME=/tmp', '--frob -E HOME=/tmp',
+        '--frob --setenv=HOME=/tmp', '--frob --setenv HOME=/tmp', '--ignore-failure --setenv=HOME=/tmp', '--ignore-failure --setenv HOME=/tmp',
+        '--frob --set HOME=/tmp', '--frob -PE HOME=/tmp', '--frob -EHOME=/tmp', '--frob -PEHOME=/tmp']) {
         const command = `systemd-run --user ${option} git diff`;
-        assert.match(checkCommand(command)?.reason ?? '', /systemd-run --setenv HOME/, command);
+        const reason = checkCommand(command)?.reason ?? '';
+        assert.match(reason, /systemd-run --setenv HOME/, command);
+        assert.match(
+            reason,
+            /replaces the home folder, and with it the settings environment this hook relies on, for the command it starts\. Run the command directly from the project\./,
+            command
+        );
     }
     for (const command of [
         'systemd-run --user --setenv=MYHOME=/tmp true',
@@ -913,6 +1005,13 @@ test('systemd-run may not replace HOME for the command it starts', () => {
         'systemd-run --user echo x--setenv=HOME=1',
         'systemd-run --user echo x--setenv HOME=1',
         'systemd-run --user echo -Ex HOME=1',
+        // The same words are only data when an unknown option makes every word a candidate.
+        'systemd-run --user --frob echo x--setenv=HOME=1',
+        'systemd-run --user --frob echo x--setenv HOME=1',
+        'systemd-run --user --frob echo x-E HOME=1',
+        'systemd-run --user --frob echo -Ex HOME=1',
+        'systemd-run --user --frob --setenv XHOME=1 true',
+        'systemd-run --user --frob -E NOTHOME=1 true',
         'flatpak-spawn --host grep -E HOME= README.md',
         // HOME= in the started command's own arguments is not a systemd-run option.
         'systemd-run --user grep -E HOME= README.md',
