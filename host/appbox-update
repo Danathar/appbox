@@ -42,9 +42,11 @@ state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/appbox"
 # every `apt-get update`. Created by scripts/appbox.sh; made here too for a
 # box from an older image.
 launch_cache=/var/cache/appbox/archives
-# Held while a closed app is installed. The launcher (scripts/appbox-launch)
-# takes the same lock (the box shares $HOME) before it starts an app, so an
-# app never starts while this script is installing it.
+# apt locks its archive directory throughout a download. Stage separately so
+# a background download never takes the launcher's install archive lock.
+download_dir=/var/cache/appbox/downloads
+# Held while installing or replacing the box. The launcher takes the same
+# lock (the box shares $HOME) before it starts an app.
 apt_lock="${state_dir}/launch.lock"
 
 # Pacing. The timer runs every 15 minutes, so that the rebuild runs soon after
@@ -248,6 +250,12 @@ in_box() {
 # shellcheck disable=SC2016 # expanded by the sh in the box, not here
 clean_cache_sh='for f in "$1"/*.deb; do [ -e "$f" ] || continue; b=$(basename "$f" .deb); n=${b%%_*}; v=${b#*_}; v=$(echo "${v%_*}" | sed "s/%3a/:/g"); i=$(dpkg-query -W -f "\${Version}" "$n" 2>/dev/null) && dpkg --compare-versions "$v" le "$i" && rm -f "$f"; done; exit 0'
 
+# Publish only completed archives, on the same filesystem, without taking
+# apt's install-cache lock. Hard links keep a launch's files intact even if
+# the staging cache is cleaned during its install.
+# shellcheck disable=SC2016 # expanded by the sh in the box
+publish_downloads_sh='for f in "$1"/*.deb; do [ -e "$f" ] || continue; t="$2/${f##*/}"; [ "$f" -ef "$t" ] || ln -f "$f" "$t" || exit 1; done'
+
 # Print "<name> (pid N)" and succeed if any of the given apps (default: all
 # guarded apps) is running in the box.
 #
@@ -352,26 +360,38 @@ rebuild_box() {
 
     old_image="$(podman inspect -f '{{.Image}}' "${box}")"
 
+    # A launcher may still be installing, before its app process appears.
+    exec 8>> "${apt_lock}"
+    if ! flock -w 600 8; then
+        exec 8>&-
+        echo "Skipping rebuild: could not get ${apt_lock}"
+        rebuild_skipped=1
+        return 0
+    fi
+    # Give a launch that just released the lock time to start its app.
+    sleep 2 8>&-
     # Check again: the pull can take a while.
-    if running="$(app_running_in_box)"; then
+    if running="$(app_running_in_box 8>&-)"; then
         echo "Skipping rebuild: ${running} started in '${box}' during the pull."
+        exec 8>&-
         rebuild_skipped=1
         return 0
     fi
 
-    tmp_ini="$(mktemp --suffix .ini)"
+    tmp_ini="$(mktemp --suffix .ini 8>&-)"
     trap 'rm -f "${tmp_ini}"' EXIT
-    sed -e "s|^image=.*|image=${pinned}|" -e 's|^pull=.*|pull=false|' "${ini}" > "${tmp_ini}"
+    sed -e "s|^image=.*|image=${pinned}|" -e 's|^pull=.*|pull=false|' "${ini}" > "${tmp_ini}" 8>&-
 
-    notify "Updating the apps box" "$(app_names) will be back in a minute or two."
+    notify "Updating the apps box" "$(app_names 8>&-) will be back in a minute or two." 8>&-
     echo "Rebuilding '${box}' from ${pinned} (was ${age_days} day(s) old)"
     # The old box is deleted first, so a failure here can leave no box at all.
     # (distrobox is an external command: testing it leaves errexit alone.)
-    if ! distrobox assemble create --replace --file "${tmp_ini}"; then
+    if ! distrobox assemble create --replace --file "${tmp_ini}" 8>&-; then
         notify -u critical "apps box rebuild failed" \
-            "The old box may be gone. See: journalctl --user -u appbox-update. If it is gone, recreate it with: distrobox assemble create --file ${ini}"
+            "The old box may be gone. See: journalctl --user -u appbox-update. If it is gone, recreate it with: distrobox assemble create --file ${ini}" 8>&-
         exit 1
     fi
+    exec 8>&-
     rm -f "${state_dir}"/nudged-* "${state_dir}"/offered-*
 
     # If an install failed during init (flaky network), its launcher was not
@@ -467,11 +487,13 @@ install_closed_app() {
 # Upgrade each guarded app inside the box while it is closed. For an open app,
 # only download the update, for its launcher to install on the next start,
 # and say so once per new version.
+download_failed=0
 upgrade_apps_in_place() {
     local pkg installed candidate running
     echo "Checking for app updates in '${box}'"
     in_box sudo apt-get -qq -o Acquire::Retries=2 update
-    in_box sudo mkdir -p "${launch_cache}/partial"
+    in_box sudo mkdir -p "${launch_cache}/partial" "${download_dir}/partial"
+    in_box sudo sh -c "${clean_cache_sh}" sh "${download_dir}"
     for pkg in ${guarded_apps}; do
         # shellcheck disable=SC2016 # ${Version} is a dpkg-query field, not a shell variable
         installed="$(in_box dpkg-query -W -f '${Version}' "${pkg}" 2> /dev/null)" || continue
@@ -480,17 +502,17 @@ upgrade_apps_in_place() {
             echo "${pkg} ${installed} is up to date"
             continue
         fi
-        # Download first, open or closed: that changes nothing installed, so
-        # it needs no lock, and a slow download never holds up a launch. A
-        # failed download is retried on the next check and must not stop the
-        # other app's check, so it is tested here. (in_box is a single
-        # command, so testing it hides no failure inside it.)
+        # Download without launch.lock, into a separate apt archive directory,
+        # so even a slow download cannot block a launch-time install. Remember
+        # failures for the one-hour retry, but still check the other app.
         if ! in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
-            -o "Dir::Cache::archives=${launch_cache}" \
+            -o "Dir::Cache::archives=${download_dir}" \
             install --only-upgrade --download-only "${pkg}"; then
-            echo "Downloading ${pkg} ${candidate} failed; retrying on the next check" >&2
+            echo "Downloading ${pkg} ${candidate} failed; retrying in ${retry_hours} hour(s)" >&2
+            download_failed=1
             continue
         fi
+        in_box sudo sh -c "${publish_downloads_sh}" sh "${download_dir}" "${launch_cache}"
         if running="$(app_running_in_box "${pkg}")"; then
             echo "${pkg} ${candidate} is downloaded, but ${running} is running; it waits for the next start"
             offer_update "${pkg}" "${candidate}"
@@ -556,5 +578,11 @@ fi
 stamp "${app_check_attempt}"
 wait_for_network
 upgrade_apps_in_place
-stamp "${app_check_stamp}"
-rm -f "${app_check_attempt}"
+# Keep the attempt stamp after any failed download, for the one-hour retry.
+if [ "${download_failed}" -eq 0 ]; then
+    stamp "${app_check_stamp}"
+    rm -f "${app_check_attempt}"
+else
+    # A forced check may have started while an earlier success was recent.
+    rm -f "${app_check_stamp}"
+fi

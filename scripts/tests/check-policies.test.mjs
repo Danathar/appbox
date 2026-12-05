@@ -655,7 +655,7 @@ test('host: the updater must pull, verify, re-check, pin and recreate in order',
     const h = 'host/appbox-update';
     assert.ok(has(run({ [h]: edit(h, '"${cosign}" verify --key', 'true') }), /"host-rebuild": cosign verification/));
     assert.ok(has(run({ [h]: edit(h, 's|^pull=.*|pull=false|', 's|^pull=.*|pull=true|') }), /no second pull/));
-    const noRecheck = read(h).replace(/    if running="\$\(app_running_in_box\)"; then\n        echo "Skipping rebuild: \$\{running\} started/, '    if false; then\n        echo "x');
+    const noRecheck = read(h).replace(/    if running="\$\(app_running_in_box 8>&-\)"; then\n        echo "Skipping rebuild: \$\{running\} started/, '    if false; then\n        echo "x');
     assert.notEqual(noRecheck, read(h), 'fixture edit did not apply');
     // The next app_running_in_box is the in-place one, after the recreate, so
     // the sequence breaks at the step after it.

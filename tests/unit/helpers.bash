@@ -224,6 +224,9 @@ fi
 if [ -f "$STUB_STATE/slept" ] && [ -n "${STUB_RUNNING_AFTER_SLEEP+x}" ]; then
   running="$STUB_RUNNING_AFTER_SLEEP"
 fi
+if [ -f "$STUB_STATE/launcher-started" ]; then
+  running="${STUB_RUNNING_AFTER_LAUNCH:-}"
+fi
 found=1
 IFS='|' read -ra names <<<"${*: -1}"
 for name in "${names[@]}"; do

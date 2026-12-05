@@ -130,7 +130,9 @@ Each run of `host/appbox-update`:
 
 A rebuild or app check that fails (offline, a registry or apt error) is
 tried again an hour later, not on every 15-minute run. Updates are always
-downloaded first. A closed app is then installed from that download under a
+downloaded first into a separate staging cache, then published to the launch
+cache, so a background download cannot block a launch-time install.
+A closed app is then installed from that download under a
 lock the launcher also takes, after checking again that the app is still
 closed, so an app started meanwhile waits a few seconds ("Finishing an
 update") instead of starting on a half-installed package.
@@ -167,11 +169,11 @@ self-updates, and checks the apps even if they were checked less than 20
 hours ago or the last attempt failed. It still refuses to rebuild while a
 guarded app is open.
 
-The one gap: if you click an app in the second or two between the final
-"is it open?" check and the box being deleted, or during the minute the
-rebuild takes, that launch fails or is cut short. The "Updating the apps box"
-notification marks that window. App data lives in `~/.config` on the host, so
-nothing is lost either way.
+The rebuild waits for any launch-time install to release the shared lock,
+then checks again whether an app has opened before replacing the box.
+The remaining gap: clicking an app during the minute the rebuild takes can
+fail or be cut short. The "Updating the apps box" notification marks that
+window. App data lives in `~/.config` on the host, so nothing is lost.
 
 Rebuild details: the script waits up to 2 minutes for the network (it is
 often still coming up right after resume), and if the network or pull fails
