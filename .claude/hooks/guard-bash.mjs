@@ -1599,6 +1599,81 @@ function checkSegment(words, state) {
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
 }
 
+/**
+ * The command line with the parenthesized list of each array assignment
+ * (`x=(a "$(git log -1)")`, `x+=(...)`, `declare -a x=(...)`) removed, leaving
+ * `x=`. The shared tokenize() reads that `(` as a subshell, so an element
+ * such as `"$(git log -1)"` looks like a command word that might be cd. The
+ * elements are words, not commands; the substitutions in them are still read
+ * from the whole line by extractSubstitutions(). Only a list this function can
+ * read with certainty is removed: a line holding a here-document, a `#` or a
+ * `$'...'` string, or a list holding a newline, an operator, a nested `(`,
+ * `${`, `$((` or an unclosed quote, keeps the stricter reading.
+ *
+ * A reading fix kept here although those belong in shell-reader.mjs, because
+ * that file is pinned to its canonical copy in Danathar/akmods
+ * (Danathar/dns-failover carries the same function). Remove it once the shared
+ * tokenize() reads an array assignment's list as words.
+ */
+function withoutArrayLists(command) {
+    if (!command.includes('=(') || command.includes('<<') || command.includes('#') || command.includes("$'")) return command;
+    // Skip an escape, quoted string, backtick string or `$(...)` starting at i:
+    // the index after it, i itself if none starts there, or -1 if unclosed.
+    const skip = (i) => {
+        const c = command[i];
+        if (c === '\\') return i + 2 <= command.length ? i + 2 : -1;
+        if (c === "'") {
+            const end = command.indexOf("'", i + 1);
+            return end === -1 ? -1 : end + 1;
+        }
+        if (c === '`' || c === '"') {
+            for (let j = i + 1; j < command.length; j++) {
+                if (command[j] === '\\') j++;
+                else if (c === '"' && (command[j] === '`' || (command[j] === '$' && command[j + 1] === '('))) {
+                    const end = skip(j);
+                    if (end === -1) return -1;
+                    j = end - 1;
+                } else if (command[j] === c) return j + 1;
+            }
+            return -1;
+        }
+        if (c === '$' && command[i + 1] === '(') {
+            return command[i + 2] === '(' ? -1 : closeParen(command, i + 2);
+        }
+        return i;
+    };
+    const assignment = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]'"`$\\]*\])?\+?=\($/;
+    let wordStart = 0;
+    let i = 0;
+    while (i < command.length) {
+        const c = command[i];
+        if (/[\s;&|()<>]/.test(c)) {
+            if (c === '(' && assignment.test(command.slice(wordStart, i + 1))) {
+                // Read the list up to its `)`.
+                let j = i + 1;
+                while (j < command.length && command[j] !== ')') {
+                    if (/[\n;&|(<>]/.test(command[j]) || command.startsWith('${', j)) return command;
+                    const end = skip(j);
+                    if (end === -1) return command;
+                    j = end === j ? j + 1 : end;
+                }
+                if (j >= command.length) return command;
+                // Drop `(...)`, keeping `NAME=`; the scan goes on after it.
+                command = command.slice(0, i) + command.slice(j + 1);
+                wordStart = i;
+                continue;
+            }
+            i++;
+            wordStart = i;
+            continue;
+        }
+        const end = skip(i);
+        if (end === -1) return command;
+        i = end === i ? i + 1 : end;
+    }
+    return command;
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, outer = {}) {
     const subs = extractSubstitutions(command);
@@ -1608,7 +1683,9 @@ export function checkCommand(command, outer = {}) {
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
-    const segments = tokenize(command);
+    // Array lists are words, not commands: segments are read without them,
+    // substitutions and arithmetic from the whole line.
+    const segments = tokenize(withoutArrayLists(command));
     const cdpath = /CDPATH/.test(command) || 'CDPATH' in process.env;
     const left = segments.find((seg) => leavesCheckout(seg, cdpath));
     if (left !== undefined) state.cwdLeft = left.join(' ');

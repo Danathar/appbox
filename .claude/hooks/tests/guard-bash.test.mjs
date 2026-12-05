@@ -831,6 +831,43 @@ test('a Bash session that starts outside the checkout refuses the directory-gate
     }
 });
 
+test('an array assignment list is read as words, and what it substitutes is still checked', () => {
+    for (const command of [
+        'x=("$(git log -1)")',
+        'x+=("$(git log -1)"); git log -1',
+        'x=(a "b )" \'c )\' d\\) "e \\" `echo f`" `echo g` $(echo h)); git log -1',
+        'declare -a x=("$(git log -1)")',
+        'x[0]=("$(git log -1)")',
+        'x=(cd /tmp); git log -1',
+    ]) {
+        assert.equal(checkCommand(command), null, command);
+    }
+    for (const command of [
+        'x=("$(git log --output=x -1)")',
+        'x=("`git log --output=x -1`")',
+        'x=("$(cd /tmp && git log -1)")',
+        'x=(a); cd /tmp; git log -1',
+        // a subshell, not an array
+        '("$(echo cd)" /tmp); git log -1',
+        // lists that cannot be read with certainty keep the stricter reading
+        'x=("$(git log -1)") # note',
+        'x=("$(git log -1)"); cat <<EOF\nEOF',
+        'x=("$(git log -1)" $\'a\')',
+        'x=("$(git log -1)"\n)',
+        'x=("$(git log -1)" ${y})',
+        'x=("$(git log -1)" $((1)))',
+        'x=("$(git log -1)" "$((1))")',
+        'x=("$(git log -1)" "open)',
+        'x=("$(git log -1)" \'open)',
+        'x=("$(git log -1)" `open)',
+        'x=("$(git log -1)" "`open)',
+        'x=("$(git log -1)"',
+        'x=("$(git log -1)" \\',
+    ]) {
+        assert.ok(checkCommand(command)?.blocked, command);
+    }
+});
+
 test('a CDPATH in the environment makes a relative cd count as leaving, but ./ stays inside', () => {
     const saved = process.env.CDPATH;
     process.env.CDPATH = '/tmp';
