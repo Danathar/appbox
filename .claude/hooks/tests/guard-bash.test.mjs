@@ -828,6 +828,11 @@ test('the payload cwd determines whether the session starts outside the checkout
             assert.match(checkCommand(command, sessionState(real))?.reason ?? '', /session starts outside/, command);
         }
         assert.equal(checkCommand('cd "$CLAUDE_PROJECT_DIR"', sessionState(real)), null);
+        // A cd to the root in the same line does not clear it; the reason says to cd on its own first.
+        const oneLiner = checkCommand('cd "$CLAUDE_PROJECT_DIR" && git status', sessionState(real))?.reason ?? '';
+        assert.match(oneLiner, /session starts outside/);
+        assert.match(oneLiner, /on its own first/);
+        assert.doesNotMatch(oneLiner, /is not refused/);
         process.env.CLAUDE_PROJECT_DIR = '/';
         assert.deepEqual(sessionState(real), {});
     } finally {
@@ -846,6 +851,25 @@ test('hook protocol uses the payload cwd rather than the hook process cwd', () =
     const outside = run('/');
     assert.equal(outside.status, 2, outside.stderr);
     assert.match(outside.stderr, /session starts outside the checkout/);
+});
+
+test('systemd-run may not start a directory-gated command', () => {
+    for (const command of [
+        'systemd-run --user -P git diff -- .bashrc .profile',
+        'systemd-run --user -P --working-directory=/tmp git diff -- x README.md',
+        'systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x README.md',
+        'systemd-run --user --set=HOME=/tmp git diff',
+        'systemd-run --user --sete HOME=/tmp git diff',
+        'systemd-run --user -p Environment=HOME=/tmp git diff',
+        'systemd-run --user --property=Environment=HOME=/tmp git diff',
+        'systemd-run --user -E XDG_CONFIG_HOME=/tmp git diff',
+        'systemd-run --user node -e 1',
+        "systemd-run --user bash -c 'git status'",
+    ]) {
+        assert.match(checkCommand(command)?.reason ?? '', /systemd-run starts/, command);
+    }
+    assert.equal(checkCommand('systemd-run --user true'), null);
+    assert.equal(checkCommand('git status'), null);
 });
 
 test('systemd-run may not replace HOME for the git it starts', () => {

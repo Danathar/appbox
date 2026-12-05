@@ -517,7 +517,7 @@ export function sessionState(cwd) {
         // A directory that cannot be resolved is judged by its text.
     }
     if (real === root || real.startsWith(root === '/' ? root : `${root}/`)) return {};
-    return { cwdLeft: 'the Bash session starts outside the checkout' };
+    return { sessionOutside: true };
 }
 
 
@@ -1453,6 +1453,20 @@ function checkSegment(words, state) {
         const expr = args.find((a) => a.includes('GIT_CONFIG') || a.includes('$'));
         if (expr !== undefined) return blockSettingsEnvOverwrite(`let ${expr}`);
     }
+    if (state.sessionOutside && DIRECTORY_GATED.has(cmd)) {
+        return block(
+            `Blocked: the Bash session starts outside the checkout, so \`${cmd}\` would run outside it, and every ` +
+                'operand check here resolves paths against the checkout. A cd in the same command line does not ' +
+                'clear this: run `cd "$CLAUDE_PROJECT_DIR"` on its own first, then run the command.'
+        );
+    }
+    if (state.underSystemdRun && DIRECTORY_GATED.has(cmd)) {
+        return block(
+            `Blocked: systemd-run starts \`${cmd}\` as a user service, whose working directory and environment ` +
+                '(home folder by default, or --working-directory, -p WorkingDirectory=, --setenv, -E, ' +
+                '-p Environment=) are outside what this gate checks. Run the command directly from the project.'
+        );
+    }
     if (state.cwdLeft && DIRECTORY_GATED.has(cmd)) {
         return block(
             `Blocked: a directory change in this command line (\`${state.cwdLeft}\`) may move the shell out of this ` +
@@ -1530,7 +1544,10 @@ function checkSegment(words, state) {
         }
         // Look through to the command they run, wherever it starts.
         const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
-        return at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
+        if (at === -1) return null;
+        const inner = Object.create(state);
+        if (cmd === 'systemd-run') inner.underSystemdRun = true;
+        return checkSegment(args.slice(at), inner);
     }
     if (READERS.has(cmd)) return null;
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
