@@ -17,7 +17,7 @@
 // rebuild the user's real box, or change their notification state.
 //
 // Protocol (https://docs.anthropic.com/en/docs/claude-code/hooks): the hook
-// receives JSON on stdin ({ tool_name, tool_input: { command } }). Exit 0 lets
+// receives JSON on stdin ({ tool_name, tool_input: { command }, cwd }). Exit 0 lets
 // the call proceed; exit 2 blocks it and feeds stderr back to the model. Any
 // failure inside the hook blocks (fail closed).
 //
@@ -132,7 +132,17 @@
 //     the command line that may leave the checkout: the operand checks resolve
 //     paths against the checkout, and `cd /tmp && git diff -- x .env` ran git
 //     outside any repository. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"` stay
-//     allowed.
+//     allowed while the session itself starts inside the checkout.
+//   - git, node, bats or actionlint when the session directory the hook is
+//     given (the payload's cwd) is outside the checkout. A cd in the same
+//     command line does not clear it: `cd "$CLAUDE_PROJECT_DIR"` has to run as
+//     a command of its own first.
+//   - git, node, bats or actionlint started by systemd-run, whatever its
+//     options: the service runs in the home folder or a --working-directory
+//     and with --setenv/-E/-p Environment= values the hook does not check.
+//     systemd-run's own --setenv/-E HOME=... is refused for any command. Its
+//     options are read to find where the command starts; when one cannot be
+//     read, every later word is treated as a command it may start.
 //   node
 //   - `node --test` with options outside the test-runner allowlist, and node
 //     with NODE_OPTIONS or another NODE_* variable set.
@@ -506,6 +516,12 @@ function checkoutRoot() {
         return resolve(dir);
     }
 }
+
+/** True when the resolved path REAL is the checkout ROOT or below it. */
+function insideCheckout(real, root) {
+    return real === root || real.startsWith(root === '/' ? root : `${root}/`);
+}
+
 /** Starting state for the session directory supplied by the hook. */
 export function sessionState(cwd) {
     if (typeof cwd !== 'string' || !cwd) return {};
@@ -516,10 +532,66 @@ export function sessionState(cwd) {
     } catch {
         // A directory that cannot be resolved is judged by its text.
     }
-    if (real === root || real.startsWith(root === '/' ? root : `${root}/`)) return {};
-    return { sessionOutside: true };
+    return insideCheckout(real, root) ? {} : { sessionOutside: true };
 }
 
+// systemd-run's options (systemd-run(1)), split by whether they take a value.
+// Any other option (or one added later) leaves the command's start unsure.
+const SYSTEMD_RUN_VALUE_OPTIONS = new Set([
+    '--unit', '--property', '--description', '--slice', '--uid', '--gid', '--nice', '--working-directory',
+    '--setenv', '--machine', '--host', '--capsule', '--service-type', '--on-active', '--on-boot', '--on-startup',
+    '--on-unit-active', '--on-unit-inactive', '--on-calendar', '--path-property', '--socket-property',
+    '--timer-property',
+]);
+const SYSTEMD_RUN_FLAG_OPTIONS = new Set([
+    '--user', '--system', '--scope', '--remain-after-exit', '--send-sighup', '--pty', '--pipe', '--quiet',
+    '--collect', '--wait', '--no-block', '--no-ask-password', '--same-dir', '--shell',
+    '--on-clock-change', '--on-timezone-change', '--slice-inherit', '--help', '--version',
+]);
+const SYSTEMD_RUN_VALUE_SHORT = 'upEMHC';
+const SYSTEMD_RUN_FLAG_SHORT = 'rtPqGSdh';
+
+/** A long option as getopt_long reads it: its full name, or a prefix of exactly one option. */
+function systemdRunLongOption(name) {
+    const all = [...SYSTEMD_RUN_VALUE_OPTIONS, ...SYSTEMD_RUN_FLAG_OPTIONS];
+    if (all.includes(name)) return name;
+    const matches = all.filter((o) => o.startsWith(name));
+    return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * How systemd-run reads its arguments: { at, sure, env }. at is where the
+ * command it starts begins, -1 when there is none. env lists the values of
+ * its --setenv/-E options. sure is false when an option could not be read
+ * (it may or may not take a value), so at is a guess and env may be short.
+ */
+export function systemdRunCommandStart(args) {
+    const env = [];
+    const unsure = (i) => ({ at: args.findIndex((x, j) => j > i && !x.startsWith('-')), sure: false, env });
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--') return { at: i + 1 < args.length ? i + 1 : -1, sure: true, env };
+        if (!a.startsWith('-') || a === '-') return { at: i, sure: true, env };
+        if (a.startsWith('--')) {
+            const eq = a.indexOf('=');
+            const name = systemdRunLongOption(eq === -1 ? a : a.slice(0, eq));
+            if (name === null) return unsure(i);
+            if (!SYSTEMD_RUN_VALUE_OPTIONS.has(name)) continue;
+            const value = eq === -1 ? args[++i] : a.slice(eq + 1);
+            if (name === '--setenv') env.push(value ?? '');
+            continue;
+        }
+        for (let k = 1; k < a.length; k++) {
+            if (SYSTEMD_RUN_VALUE_SHORT.includes(a[k])) {
+                const value = k === a.length - 1 ? args[++i] : a.slice(k + 1);
+                if (a[k] === 'E') env.push(value ?? '');
+                break;
+            }
+            if (!SYSTEMD_RUN_FLAG_SHORT.includes(a[k])) return unsure(i);
+        }
+    }
+    return { at: -1, sure: true, env };
+}
 
 /** True when this tokenized segment runs a cd, pushd or popd that may leave the checkout. */
 export function leavesCheckout(words, cdpath) {
@@ -549,7 +621,7 @@ export function leavesCheckout(words, cdpath) {
     } catch {
         // A directory that does not exist cannot be entered; the path is inside.
     }
-    return !(real === root || real.startsWith(`${root}/`));
+    return !insideCheckout(real, root);
 }
 
 function checkGit(args, inlineEnv = {}, exported = {}) {
@@ -1534,24 +1606,37 @@ function checkSegment(words, state) {
     if (PID_KILLERS.has(cmd)) return checkPidKill(cmd, args, words, xargsFed, state);
     if (REMOVERS.has(cmd)) return checkRemover(cmd, args);
     if (cmd === 'find') return checkFindExec(args, state);
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
+    if (cmd === 'systemd-run') {
+        const { at, sure, env } = systemdRunCommandStart(args);
         // systemd-run can replace the settings environment the hook relies on,
-        // even when it leaves the command itself unchanged.
-        if (cmd === 'systemd-run' && args.some((a, i) =>
-            (/^(?:--setenv|-[A-Za-z]*E)$/.test(a) && /^HOME=/.test(args[i + 1])) ||
-            /^(?:--setenv=|-[A-Za-z]*E)HOME=/.test(a))) {
-            return block('Blocked: `systemd-run --setenv HOME=...` removes the settings environment that keeps git inside the checked checkout. Run git directly from the project.');
+        // even when it leaves the command itself unchanged. Only its own
+        // options count, unless an option it was given could not be read.
+        if (env.some((v) => /^HOME=/.test(v)) || (!sure && args.some((a, i) =>
+            (/^(?:--se[a-z]*|-[A-Za-z]*E)$/.test(a) && /^HOME=/.test(args[i + 1] ?? '')) ||
+            /^(?:--se[a-z]*=|-[A-Za-z]*E)HOME=/.test(a)))) {
+            return block(
+                'Blocked: `systemd-run --setenv HOME=...` replaces the home folder, and with it the settings ' +
+                    'environment this hook relies on, for the command it starts. Run the command directly from the project.'
+            );
         }
         const inner = Object.create(state);
-        if (cmd === 'systemd-run') inner.underSystemdRun = true;
-        // Look through to the command they run, wherever it starts.
-        const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
+        inner.underSystemdRun = true;
         const r = at === -1 ? null : checkSegment(args.slice(at), inner);
+        // Once every option is read, the words after the command are its own
+        // arguments and option values are data, checked as for any other
+        // program. An option this cannot read may take a value or not, so then
+        // every word is treated as a command systemd-run may start.
+        return r ?? checkUnlistedProgram(w, inlineEnv, sure ? state : inner, stdinFrom);
+    }
+    if (cmd === 'flatpak-spawn') {
+        // Look through to the command it runs, wherever it starts.
+        const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
+        const r = at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
         // The first match alone can be a decoy option value (`--description cat
         // git diff`) or miss a quoted command (`script -qc 'git diff ...'`), so
         // every word naming a checked command, and every command string a word
         // carries, is checked too.
-        return r ?? checkUnlistedProgram(w, inlineEnv, inner, stdinFrom);
+        return r ?? checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
     }
     if (READERS.has(cmd)) return null;
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);

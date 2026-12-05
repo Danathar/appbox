@@ -860,8 +860,6 @@ test('systemd-run may not start a directory-gated command', () => {
         'systemd-run --user -P git diff -- .bashrc .profile',
         'systemd-run --user -P --working-directory=/tmp git diff -- x README.md',
         'systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x README.md',
-        'systemd-run --user --set=HOME=/tmp git diff',
-        'systemd-run --user --sete HOME=/tmp git diff',
         'systemd-run --user -p Environment=HOME=/tmp git diff',
         'systemd-run --user --property=Environment=HOME=/tmp git diff',
         'systemd-run --user -E XDG_CONFIG_HOME=/tmp git diff',
@@ -876,16 +874,28 @@ test('systemd-run may not start a directory-gated command', () => {
         assert.match(reason, /are outside what this gate checks/, command);
         assert.match(reason, /Run the command directly from the project/, command);
     }
+    // An option systemd-run's reader does not know may take a value, so every later word may be the command.
+    assert.match(checkCommand('systemd-run --user --frob cat git diff')?.reason ?? '', /systemd-run starts `git`/);
     assert.equal(checkCommand('systemd-run --user true'), null);
     assert.equal(checkCommand('git status'), null);
+    // git or node named only in an option value or in the started command's own arguments is not started.
+    for (const command of [
+        'systemd-run --user grep -n node README.md',
+        'systemd-run --user --unit=git true',
+        'systemd-run --user -u git true',
+        'systemd-run --user --description "git sync" true',
+    ]) {
+        assert.equal(checkCommand(command), null, command);
+    }
     // flatpak-spawn starts the command in the caller's directory, so it is not refused as systemd-run is.
     assert.equal(checkCommand('flatpak-spawn --host git status'), null);
     // A command quoted for a program the hook does not check is still checked behind flatpak-spawn.
     assert.match(checkCommand("flatpak-spawn --host script -qc 'git diff -- .env' /dev/null")?.reason ?? '', /secret file \.env/);
 });
 
-test('systemd-run may not replace HOME for the git it starts', () => {
-    for (const option of ['--setenv=HOME=/tmp', '--setenv HOME=/tmp', '-E HOME=/tmp', '-EHOME=/tmp', '-PE HOME=/tmp', '-PEHOME=/tmp']) {
+test('systemd-run may not replace HOME for the command it starts', () => {
+    // getopt_long takes a unique prefix of a long option (`--set`, `--sete`), and an unreadable option leaves HOME= anywhere refused.
+    for (const option of ['--setenv=HOME=/tmp', '--setenv HOME=/tmp', '-E HOME=/tmp', '-EHOME=/tmp', '-PE HOME=/tmp', '-PEHOME=/tmp', '--set=HOME=/tmp', '--sete HOME=/tmp', '--frob -E HOME=/tmp']) {
         const command = `systemd-run --user ${option} git diff`;
         assert.match(checkCommand(command)?.reason ?? '', /systemd-run --setenv HOME/, command);
     }
@@ -897,6 +907,8 @@ test('systemd-run may not replace HOME for the git it starts', () => {
         'systemd-run --user echo x--setenv HOME=1',
         'systemd-run --user echo -Ex HOME=1',
         'flatpak-spawn --host grep -E HOME= README.md',
+        // HOME= in the started command's own arguments is not a systemd-run option.
+        'systemd-run --user grep -E HOME= README.md',
     ]) {
         assert.equal(checkCommand(command), null, command);
     }
