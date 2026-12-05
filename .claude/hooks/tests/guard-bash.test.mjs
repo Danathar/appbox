@@ -831,7 +831,9 @@ test('the payload cwd determines whether the session starts outside the checkout
         // A cd to the root in the same line does not clear it; the reason says to cd on its own first.
         const oneLiner = checkCommand('cd "$CLAUDE_PROJECT_DIR" && git status', sessionState(real))?.reason ?? '';
         assert.match(oneLiner, /session starts outside/);
-        assert.match(oneLiner, /on its own first/);
+        assert.match(oneLiner, /so `git` would run outside it, and every operand check here resolves paths against the checkout/);
+        assert.match(oneLiner, /A cd in the same command line does not clear this/);
+        assert.match(oneLiner, /on its own first, then run the command/);
         assert.doesNotMatch(oneLiner, /is not refused/);
         process.env.CLAUDE_PROJECT_DIR = '/';
         assert.deepEqual(sessionState(real), {});
@@ -865,11 +867,21 @@ test('systemd-run may not start a directory-gated command', () => {
         'systemd-run --user -E XDG_CONFIG_HOME=/tmp git diff',
         'systemd-run --user node -e 1',
         "systemd-run --user bash -c 'git status'",
+        // A decoy option value naming a reader, and a command quoted for a program the hook does not check.
+        'systemd-run --user -P --description cat git diff -- .bashrc .profile',
+        "systemd-run --user -P script -qc 'git diff -- .bashrc .profile' /dev/null",
     ]) {
-        assert.match(checkCommand(command)?.reason ?? '', /systemd-run starts/, command);
+        const reason = checkCommand(command)?.reason ?? '';
+        assert.match(reason, /systemd-run starts `(?:git|node)` as a user service/, command);
+        assert.match(reason, /are outside what this gate checks/, command);
+        assert.match(reason, /Run the command directly from the project/, command);
     }
     assert.equal(checkCommand('systemd-run --user true'), null);
     assert.equal(checkCommand('git status'), null);
+    // flatpak-spawn starts the command in the caller's directory, so it is not refused as systemd-run is.
+    assert.equal(checkCommand('flatpak-spawn --host git status'), null);
+    // A command quoted for a program the hook does not check is still checked behind flatpak-spawn.
+    assert.match(checkCommand("flatpak-spawn --host script -qc 'git diff -- .env' /dev/null")?.reason ?? '', /secret file \.env/);
 });
 
 test('systemd-run may not replace HOME for the git it starts', () => {

@@ -1542,12 +1542,16 @@ function checkSegment(words, state) {
             /^(?:--setenv=|-[A-Za-z]*E)HOME=/.test(a))) {
             return block('Blocked: `systemd-run --setenv HOME=...` removes the settings environment that keeps git inside the checked checkout. Run git directly from the project.');
         }
-        // Look through to the command they run, wherever it starts.
-        const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
-        if (at === -1) return null;
         const inner = Object.create(state);
         if (cmd === 'systemd-run') inner.underSystemdRun = true;
-        return checkSegment(args.slice(at), inner);
+        // Look through to the command they run, wherever it starts.
+        const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
+        const r = at === -1 ? null : checkSegment(args.slice(at), inner);
+        // The first match alone can be a decoy option value (`--description cat
+        // git diff`) or miss a quoted command (`script -qc 'git diff ...'`), so
+        // every word naming a checked command, and every command string a word
+        // carries, is checked too.
+        return r ?? checkUnlistedProgram(w, inlineEnv, inner, stdinFrom);
     }
     if (READERS.has(cmd)) return null;
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
