@@ -140,7 +140,9 @@
 //   - git, node, bats or actionlint started by systemd-run, whatever its
 //     options: the service runs in the home folder or a --working-directory
 //     and with --setenv/-E/-p Environment= values the hook does not check.
-//     systemd-run's own --setenv/-E HOME=... is refused for any command. Its
+//     systemd-run's own --setenv/-E HOME=... is refused for any command, and
+//     so is any option word naming an Exec* property (`-p ExecStartPre=...`),
+//     whose command runs in the service the same way. Its
 //     options are read to find where the command starts; when one cannot be
 //     read, every later word is treated as a command it may start.
 //   node
@@ -1618,6 +1620,21 @@ function checkSegment(words, state) {
             return block(
                 'Blocked: `systemd-run --setenv HOME=...` replaces the home folder, and with it the settings ' +
                     'environment this hook relies on, for the command it starts. Run the command directly from the project.'
+            );
+        }
+        // -p/--property (and the socket, path and timer forms) can add
+        // ExecStartPre=, ExecStartPost=, ExecCondition=, ExecStopPost= and
+        // other Exec* commands to the service, which run in its working
+        // directory and environment like the started command. Their values are
+        // not read as commands, so any option word that names an Exec*
+        // property is refused. Once every option is read only the words before
+        // the command count; otherwise every word does.
+        const optionWords = sure ? (at === -1 ? args : args.slice(0, at)) : args;
+        if (optionWords.some((a) => /^(?:-[A-Za-z]*p|--[a-z-]*=)?Exec/.test(a))) {
+            return block(
+                'Blocked: `systemd-run -p Exec...=` adds a command (ExecStartPre=, ExecStartPost=, ExecCondition=, ' +
+                    'ExecStopPost=, ...) that runs as a user service, in a working directory and environment this hook ' +
+                    'does not check. Run the command directly from the project.'
             );
         }
         const inner = Object.create(state);

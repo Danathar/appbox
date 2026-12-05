@@ -869,7 +869,6 @@ test('systemd-run may not start a directory-gated command', () => {
         'systemd-run --user -P --description cat git diff -- .bashrc .profile',
         "systemd-run --user -P script -qc 'git diff -- .bashrc .profile' /dev/null",
         'systemd-run --user -P --unit rm git diff -- .bashrc .profile',
-        'systemd-run --user -P --description cat --set=HOME=/tmp git diff',
         'systemd-run --user -P --description cat node -e 1',
         // A command string the started program runs (sed's `e`) is checked as started by systemd-run.
         "systemd-run --user sed -n '1e git status' README.md",
@@ -984,11 +983,44 @@ test('systemd-run behind an option it does not know is checked as starting every
     assert.equal(checkCommand('systemd-run --user --slice git true'), null);
 });
 
+test('systemd-run may not add an Exec* command through a property', () => {
+    for (const command of [
+        "systemd-run --user -P -p 'ExecStartPre=/usr/bin/git diff -- .bashrc .profile' true",
+        "systemd-run --user -P -p 'ExecStopPost=/usr/bin/git diff -- .bashrc .profile' true",
+        "systemd-run --user -P -p 'ExecCondition=/usr/bin/git diff -- .bashrc .profile' true",
+        "systemd-run --user -P -p 'ExecStartPost=/usr/bin/node x.js' true",
+        "systemd-run --user -P -p'ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user -P --property='ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user -P --property 'ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user --socket-property='ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user --path-property 'ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user --timer-property='ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user -Pp 'ExecStopPost=/usr/bin/git status' true",
+        // An option the reader cannot read leaves every word a possible Exec* property value.
+        "systemd-run --user --frob -p 'ExecStartPre=/usr/bin/git status' true",
+        "systemd-run --user --frob 'ExecStartPre=/usr/bin/git status' true",
+    ]) {
+        const reason = checkCommand(command)?.reason ?? '';
+        assert.match(reason, /systemd-run -p Exec\.\.\.=/, command);
+        assert.match(reason, /Run the command directly from the project\./, command);
+    }
+    for (const command of [
+        "systemd-run --user -p 'Environment=A=1' true",
+        // A word of the started command is its own argument, not a property.
+        "systemd-run --user echo ExecStartPre=x",
+        "systemd-run --user -P echo -p ExecStartPre=x",
+    ]) {
+        assert.equal(checkCommand(command), null, command);
+    }
+});
+
 test('systemd-run may not replace HOME for the command it starts', () => {
     // getopt_long takes a unique prefix of a long option (`--set`, `--sete`), and an unreadable option leaves HOME= anywhere refused.
     for (const option of ['--setenv=HOME=/tmp', '--setenv HOME=/tmp', '-E HOME=/tmp', '-EHOME=/tmp', '-PE HOME=/tmp', '-PEHOME=/tmp', '--set=HOME=/tmp', '--sete HOME=/tmp', '--frob -E HOME=/tmp',
         '--frob --setenv=HOME=/tmp', '--frob --setenv HOME=/tmp', '--ignore-failure --setenv=HOME=/tmp', '--ignore-failure --setenv HOME=/tmp',
-        '--frob --set HOME=/tmp', '--frob -PE HOME=/tmp', '--frob -EHOME=/tmp', '--frob -PEHOME=/tmp']) {
+        '--frob --set HOME=/tmp', '--frob -PE HOME=/tmp', '--frob -EHOME=/tmp', '--frob -PEHOME=/tmp',
+        // A decoy option value naming a reader does not hide the HOME= setting after it.
+        '-P --description cat --set=HOME=/tmp']) {
         const command = `systemd-run --user ${option} git diff`;
         const reason = checkCommand(command)?.reason ?? '';
         assert.match(reason, /systemd-run --setenv HOME/, command);
