@@ -23,9 +23,14 @@ name: Auto issues
 #     `schedule`, `push` or `workflow_dispatch` run closes the issue, so a
 #     person can confirm a fix by running the workflow by hand.
 #   - Pull request runs are ignored: they say nothing about main.
-#   - `cancelled` and `skipped` are neither pass nor fail and change nothing.
-#     A build-appbox run on main still waiting its turn is cancelled when a
-#     newer one queues behind the running build, which is normal.
+#   - A `schedule` run that ends `cancelled` counts as a failure: a job
+#     stopped by its own `timeout-minutes` ends that way. So does a scheduled
+#     run cancelled by hand, or one replaced while still waiting its turn; the
+#     next successful run closes the issue.
+#   - `cancelled` on a `push` or `workflow_dispatch` run, and `skipped`, are
+#     neither pass nor fail and change nothing. A build-appbox run on main
+#     still waiting its turn is cancelled when a newer one queues behind the
+#     running build, which is normal.
 #   - One issue per workflow, titled `Scheduled run failing: <name>`, matched by
 #     exact title AND by the Actions bot as author, so an issue anyone else
 #     opens with that title is never reused or closed. Issues are listed, not
@@ -91,6 +96,15 @@ jobs:
           case "$CONCLUSION" in
             failure|timed_out|startup_failure) failed=true ;;
             success) failed=false ;;
+            # A job that hits its time limit ends cancelled. Nobody watches a
+            # scheduled run, so there it is a failure.
+            cancelled)
+              if [ "$EVENT" != schedule ]; then
+                echo "$WORKFLOW was cancelled on a $EVENT run; leaving any tracking issue as it is."
+                exit 0
+              fi
+              failed=true
+              ;;
             *)
               echo "$WORKFLOW concluded $CONCLUSION; leaving any tracking issue as it is."
               exit 0
@@ -151,6 +165,11 @@ jobs:
               next='Open the run and read the failed step.'
               ;;
           esac
+          verdict=failed
+          if [ "$CONCLUSION" = cancelled ]; then
+            verdict='was cancelled'
+            next='A job that runs past its time limit ends as cancelled, and so does a run somebody stopped by hand or one replaced while still waiting its turn. Open the run to see which.'
+          fi
 
           if [ -n "$number" ]; then
             printf '%s\n' \
@@ -161,7 +180,7 @@ jobs:
             echo "$WORKFLOW failed again; commented on #$number."
           else
             printf '%s\n' \
-              "**The \`$WORKFLOW\` workflow failed on \`$DEFAULT_BRANCH\` ($EVENT run).**" \
+              "**The \`$WORKFLOW\` workflow $verdict on \`$DEFAULT_BRANCH\` ($EVENT run).**" \
               "" \
               "- Run: $RUN_URL" \
               "- Conclusion: \`$CONCLUSION\`" \
