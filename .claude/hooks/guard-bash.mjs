@@ -1368,7 +1368,7 @@ function checkSegment(words, state) {
                 // before it does, so it is judged as one.
                 const chdir =
                     a === '-C' || a === '--chdir'
-                        ? (w[k + 1] ?? '')
+                        ? w[k + 1]
                         : /^-C./.test(a)
                           ? a.slice(2)
                           : a.startsWith('--chdir=')
@@ -1584,7 +1584,7 @@ function checkSegment(words, state) {
         // `--property=ExecStopPost=...`) runs it as the unit does. Its value may
         // start with the prefixes systemd reads (-, @, :, +, !).
         for (const a of args) {
-            const exec = /^(?:--property=|-p)?Exec\w*=[-@:+!]*(.*)$/s.exec(a);
+            const exec = /^(?:--property=|-p)?Exec\w*=[-@:+!]*(.*)/s.exec(a);
             const r = exec && checkCommand(exec[1], outside);
             if (r) return r;
         }
@@ -1612,52 +1612,44 @@ function checkSegment(words, state) {
  *
  * A reading fix kept here although those belong in shell-reader.mjs, because
  * that file is pinned to its canonical copy in Danathar/akmods
- * (Danathar/dns-failover carries the same function). Remove it once the shared
- * tokenize() reads an array assignment's list as words.
+ * (Danathar/dns-failover reads these lists the same way). Remove it once the
+ * shared tokenize() reads an array assignment's list as words.
  */
 function withoutArrayLists(command) {
-    if (!command.includes('=(') || command.includes('<<') || command.includes('#') || command.includes("$'")) return command;
-    // Skip an escape, quoted string, backtick string or `$(...)` starting at i:
-    // the index after it, i itself if none starts there, or -1 if unclosed.
+    if (command.includes('<<') || command.includes('#') || command.includes("$'")) return command;
+    // The index after the escape, quoted string, backtick string or `$(...)`
+    // starting at i, or after the one character there. A string that is not
+    // closed, and `$((`, end past the line, so the scans below stop there.
     const skip = (i) => {
         const c = command[i];
-        if (c === '\\') return i + 2 <= command.length ? i + 2 : -1;
-        if (c === "'") {
-            const end = command.indexOf("'", i + 1);
-            return end === -1 ? -1 : end + 1;
-        }
+        if (c === '\\') return i + 2;
+        if (c === "'") return command.indexOf("'", i + 1) + 1 || command.length;
         if (c === '`' || c === '"') {
-            for (let j = i + 1; j < command.length; j++) {
-                if (command[j] === '\\') j++;
-                else if (c === '"' && (command[j] === '`' || (command[j] === '$' && command[j + 1] === '('))) {
-                    const end = skip(j);
-                    if (end === -1) return -1;
-                    j = end - 1;
-                } else if (command[j] === c) return j + 1;
+            let j = i + 1;
+            while (command[j] !== undefined && command[j] !== c) {
+                if (command[j] === '\\' || (c === '"' && (command[j] === '`' || command.startsWith('$(', j)))) j = skip(j);
+                else j++;
             }
-            return -1;
+            return j + 1;
         }
-        if (c === '$' && command[i + 1] === '(') {
-            return command[i + 2] === '(' ? -1 : closeParen(command, i + 2);
-        }
-        return i;
+        if (command.startsWith('$(', i)) return command[i + 2] === '(' ? command.length : closeParen(command, i + 2);
+        return i + 1;
     };
-    const assignment = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]'"`$\\]*\])?\+?=\($/;
+    // The word in front of a `(` that opens an array list.
+    const assignment = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]'"`$\\]*\])?\+?=$/;
     let wordStart = 0;
     let i = 0;
-    while (i < command.length) {
+    while (command[i] !== undefined) {
         const c = command[i];
         if (/[\s;&|()<>]/.test(c)) {
-            if (c === '(' && assignment.test(command.slice(wordStart, i + 1))) {
+            if (c === '(' && assignment.test(command.slice(wordStart, i))) {
                 // Read the list up to its `)`.
                 let j = i + 1;
-                while (j < command.length && command[j] !== ')') {
+                while (command[j] !== undefined && command[j] !== ')') {
                     if (/[\n;&|(<>]/.test(command[j]) || command.startsWith('${', j)) return command;
-                    const end = skip(j);
-                    if (end === -1) return command;
-                    j = end === j ? j + 1 : end;
+                    j = skip(j);
                 }
-                if (j >= command.length) return command;
+                if (command[j] !== ')') return command;
                 // Drop `(...)`, keeping `NAME=`; the scan goes on after it.
                 command = command.slice(0, i) + command.slice(j + 1);
                 wordStart = i;
@@ -1665,11 +1657,9 @@ function withoutArrayLists(command) {
             }
             i++;
             wordStart = i;
-            continue;
+        } else {
+            i = skip(i);
         }
-        const end = skip(i);
-        if (end === -1) return command;
-        i = end === i ? i + 1 : end;
     }
     return command;
 }

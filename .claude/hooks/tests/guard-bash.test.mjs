@@ -74,7 +74,13 @@ const allowed = [
     // env -C into the checkout, and a launcher that runs no checked command
     'env -C tests git log -1',
     'env --chdir="$CLAUDE_PROJECT_DIR" git log -1',
+    // `-C` inside another option's value is not env's -C
+    'env --default-signal=X-Cy/.. git log -1',
     'flatpak-spawn --host notify-send hi',
+    // a launcher's last argument is data, not a statement of its own
+    'flatpak-spawn --host notify-send PATH=unset',
+    // only an Exec* unit property is read as a command
+    "systemd-run --user '--description=ExecStart=git log' true",
     // arithmetic text that is data: quoted, escaped or ANSI-C quoted
     "echo '(( PATH = 1 ))'; git log -1",
     'echo "(( PATH = 1 ))"; git log -1',
@@ -619,6 +625,9 @@ const blocked = [
     ['git diff -- "${HOME}/.bashrc" README.md', /names a file under the home folder/],
     ['git diff -- ~/.bashrc README.md', /names a file under the home folder/],
     ['git diff -- ~other/.bashrc README.md', /names a file under the home folder/],
+    ['git diff -- "$HOME" README.md', /names a file under the home folder/],
+    ['git commit --file="$HOME/message"', /names a file under the home folder/],
+    ['git diff -- ~/.bashrc README.md', /^Blocked: `git \.\.\. ~\/\.bashrc` names a file under the home folder, outside this checkout; the shell expands it before git runs, and git reads a file outside a repository as a plain file\. Name files inside the checkout\./],
     // systemd-run, flatpak-spawn and bwrap start their command in a folder and
     // environment of their own, whatever options they are given
     ['flatpak-spawn --host git status', /`flatpak-spawn` starts its command outside the checkout/],
@@ -632,6 +641,8 @@ const blocked = [
     // a command an Exec* unit property runs is checked too
     ["systemd-run --user -p 'ExecStartPre=git log -p -1' true", /`systemd-run` starts its command outside the checkout/],
     ["systemd-run --user '--property=ExecStopPost=-git log -1' true", /`systemd-run` starts its command outside the checkout/],
+    // a machine script named bare after a launcher is the command it runs
+    ['systemd-run --user appbox-update', /^Blocked: running appbox-update\./],
     ['echo "$(( PATH = 1 ))"; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     // an apostrophe in a comment, an unquoted here-document body or a
     // here-string opens no quote, so the arithmetic or substitution after it
@@ -823,9 +834,35 @@ test('a Bash session that starts outside the checkout refuses the directory-gate
         for (const gated of ['git log -1', 'node --test .claude/hooks/tests/', 'bats tests/unit', 'actionlint', 'cd "$CLAUDE_PROJECT_DIR" && git log -1']) {
             assert.match(checkCommand(gated, outside)?.reason ?? '', /^Blocked: the Bash session starts outside the checkout, so `\w+` would run outside it/, gated);
         }
+        assert.ok(checkCommand('git log -1', outside).reason.startsWith(
+            'Blocked: the Bash session starts outside the checkout, so `git` would run outside it, and every operand check here ' +
+                'resolves paths against the checkout: outside any repository `git diff -- a b` prints both files. ' +
+                'A cd in the same command line does not clear this: run `cd "$CLAUDE_PROJECT_DIR"` on its own ' +
+                'first, then run the command from the checkout without a wrapper that moves it.'
+        ));
         assert.equal(checkCommand('cat README.md', outside), null);
         assert.equal(checkCommand('git log -1', sessionState(root)), null);
     } finally {
+        if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+        else process.env.CLAUDE_PROJECT_DIR = saved;
+    }
+});
+
+test('the session directory counts by its real path, and an empty one is not judged', () => {
+    const saved = process.env.CLAUDE_PROJECT_DIR;
+    const base = mkdtempSync(join(tmpdir(), 'guard-cwd-'));
+    try {
+        const root = join(realpathSync(base), 'project');
+        mkdirSync(root);
+        symlinkSync(realpathSync(base), join(root, 'out'));
+        symlinkSync(root, join(base, 'in'));
+        process.env.CLAUDE_PROJECT_DIR = root;
+        // this process runs outside that project, and an empty cwd must not stand for it
+        assert.deepEqual(sessionState(''), {});
+        assert.ok(sessionState(join(root, 'out')).startsOutside);
+        assert.deepEqual(sessionState(join(base, 'in')), {});
+    } finally {
+        rmSync(base, { recursive: true, force: true });
         if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
         else process.env.CLAUDE_PROJECT_DIR = saved;
     }
@@ -839,6 +876,18 @@ test('an array assignment list is read as words, and what it substitutes is stil
         'declare -a x=("$(git log -1)")',
         'x[0]=("$(git log -1)")',
         'x=(cd /tmp); git log -1',
+        'abc=("$(git log -1)")',
+        'x[10]=("$(git log -1)")',
+        // escapes, quotes and substitutions inside a list are stepped over whole
+        'x=("$(git log -1)" \\;)',
+        'x=("$(git log -1)" \'a;b\')',
+        'x=("$(git log -1)" "a;b" `c;d`)',
+        'x=("$(git log -1)" "a\\"b")',
+        'x=("$(git log -1)" "it\'s")',
+        'x=("$(git log -1)" "`echo \'"\'`")',
+        'x=("$(git log -1)" "$(printf \'"\')")',
+        'x=("$(git log -1)" `echo \'$(\' `)',
+        'x=("$(git log -1)" $y $(echo h))',
     ]) {
         assert.equal(checkCommand(command), null, command);
     }
@@ -847,6 +896,12 @@ test('an array assignment list is read as words, and what it substitutes is stil
         'x=("`git log --output=x -1`")',
         'x=("$(cd /tmp && git log -1)")',
         'x=(a); cd /tmp; git log -1',
+        'x=("a"); cd /tmp; git log -1',
+        // not an array assignment: the word before `(` is not `NAME=`
+        '1x=("$(git log -1)")',
+        'x=a("$(git log -1)")',
+        '(x= cd /tmp); git log -1',
+        'x=("$(git log -1)" ${)',
         // a subshell, not an array
         '("$(echo cd)" /tmp); git log -1',
         // lists that cannot be read with certainty keep the stricter reading
