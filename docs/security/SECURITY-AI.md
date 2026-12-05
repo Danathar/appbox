@@ -101,14 +101,18 @@ Rules that follow from it:
 
 ### 1.3 Why the Bash guard may refuse a command
 
-The Bash hook checks commands before an AI assistant runs them. Examples
-below describe refusal cases, not a promise that every use of these features
-is blocked.
+The Bash hook checks commands before Claude Code runs them; it is registered
+in `.claude/settings.json`. Other AI assistants should not assume it runs.
+Examples below describe refusal cases, not a promise that every use of these
+features is blocked.
 
-- **Plain file reads:** `git diff --no-index`, or a diff with file operands
-  rather than revisions, can print files outside the checkout.
+- **Plain file reads:** `git diff --no-index` reads any two files, and is
+  refused. So is a diff that names a secret file as a plain file operand,
+  such as `./.env`. Not every other plain file operand is refused.
 - **Writing through Git:** `git log -p --output=...` can write a patch to a
-  file. `git blame --contents` can read a file instead of repository content.
+  file.
+- **Option that reads a file:** `git --shallow-file FILE` makes Git read FILE
+  and can print its first line.
 - **Compound command:** a later command separated by a newline or shell
   operator is checked even when the first command is allowed.
 - **Wrapper:** tools such as `timeout`, `xargs` or `find -exec` can run
@@ -125,8 +129,11 @@ is blocked.
 - **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
 - **Directory change:** `pushd` and `env -C` can move a later command outside
   the checkout, changing which files or repository it reaches.
-- **Shell expansion:** command substitution, backticks and some brace forms
-  can construct an unsafe operand or option at runtime.
+- **Shell expansion:** commands inside a substitution or backticks are
+  checked, and a secret file named beside one is still refused. `$'...'`
+  quoting is decoded, and a command name spelled with braces, such as
+  `{git,}`, is expanded before the check. A substitution that only builds an
+  operand or option is not refused for that alone.
 - **Name spelling:** shell forms such as extglob can hide the name of a
   command or path from a simple text check.
 - **Comments:** an apostrophe inside a shell comment does not quote away a

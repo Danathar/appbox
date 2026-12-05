@@ -36,7 +36,7 @@ const keywords = {
     'here-document': ['here-document', "<<'EOF'"],
     'name spelling': ['extglob'],
     'named repository': ['--git-dir'],
-    'option that reads a file': ['--contents'],
+    'option that reads a file': ['--shallow-file'],
     'plain-file read': ['plain file', '--no-index'],
     'shell expansion': ['brace'],
     'unlisted program': ['setarch'],
