@@ -88,7 +88,7 @@ yet.
 | `policy-check.yml`       | runs `scripts/check-policies.mjs` and its tests ([policies](../policies/README.md))                             |
 | `labeler.yml`            | labels pull requests by the paths they touch (`.github/labeler.yml`); skips pull requests from forks            |
 | `nightly-compliance.yml` | re-runs the checks against `main` every night and reports failures in one tracking issue                        |
-| `auto-issues.yml`        | opens or updates a tracking issue when a run on `main` fails                                                    |
+| `auto-issues.yml`        | opens or updates a tracking issue when a run on `main` fails, or a scheduled one ends cancelled                 |
 | `agent-audit.yml`        | checks merged agent pull requests for a linked issue, a signature line and the expected merger                  |
 | `agent-signature.yml`    | fails an open agent pull request whose body has no hive signature line; advisory, not a required check          |
 | `auto-qa.yml`            | proposes raising coverage floors in an issue; never lowers one                                                  |
