@@ -160,6 +160,10 @@ Other details:
 
 - Notification state (which versions you were told about, whether this box
   was nudged) lives in `~/.local/state/appbox/` and is cleared by a rebuild.
+- Notifications name a hidden launcher, `~/.local/share/applications/appbox.desktop`
+  (a copy of `host/appbox.desktop`, installed or refreshed at the start of
+  each run). Plasma keeps a notification in its history only when it names an
+  installed launcher; without one, a notification that timed out was gone.
 - `cosign` is looked up on `PATH`, then at Homebrew's
   `/home/linuxbrew/.linuxbrew/bin/cosign`.
 - `host/appbox-update --show-config` prints the settings in effect without
