@@ -126,7 +126,8 @@ features is blocked.
   of its own, `env`, `export`, `declare`, `typeset`, `local`, `readonly`,
   `read`, `mapfile`, `readarray`, `printf -v`, a `for` or `select` loop
   variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`.
-  Overwriting the `GIT_CONFIG_*` settings variables is refused too.
+  A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
+  is refused too.
 - **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,
   `--ignore-environment` and `exec -c` can remove `GIT_CONFIG` environment
   settings that enforce safe Git behavior.
@@ -134,8 +135,9 @@ features is blocked.
 - **Directory change:** `git`, `node`, `bats` or `actionlint` is refused in a
   command line where `cd`, `pushd` or `popd` may leave the checkout, as in
   `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
-  are not refused for this. Moving a diff out with `env -C`, as in
-  `env -C /tmp git diff -- x .env`, is refused too.
+  are not refused for this. `env -C` (or `--chdir`) is not refused for the
+  directory change yet: `env -C /tmp git diff -- x .env` is refused only
+  because it names `.env`.
 - **Shell expansion:** commands inside a substitution or backticks are
   checked, and a secret file named beside one is still refused. `$'...'`
   quoting is decoded. A command name built with braces that can expand to a
