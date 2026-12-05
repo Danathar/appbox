@@ -438,7 +438,7 @@ offer_update() {
     [ -e "${marker}" ] && return 0
     if launches_through_launch "${pkg}"; then
         notify "${label} ${candidate} is ready" \
-            "It installs the next time ${label} starts: quit it (tray > Quit) and open it again. If it does not install, close both guarded apps and check launch.log."
+            "It installs the next time ${label} starts: quit it (tray > Quit) and open it again. If it does not, it installs within a day after $(app_names) are closed (log: ~/.local/state/appbox/launch.log)."
     else
         notify "${label} ${candidate} is ready" \
             "It installs on the daily check after ${label} is closed (tray > Quit)."
