@@ -661,9 +661,22 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
         const secret = rest.map((a) => secretIn(a.replace(/^[^:]*:/, ''))).find((s) => s !== undefined);
         if (secret !== undefined) return block(`Blocked: \`git ${sub}\` would print the secret file ${secret}.`);
     }
+    const homeOperand = args.find((a) => HOME_OPERAND.test(a));
+    if (homeOperand !== undefined) {
+        return block(
+            `Blocked: \`git ... ${homeOperand}\` names a file under the home folder, outside this checkout; the shell ` +
+                'expands it before git runs, and git reads a file outside a repository as a plain file. Name files inside the checkout.'
+        );
+    }
     if (sub === 'diff') {
-        // Home folder operands are left to the refusal in checkSegment().
-        const variable = rest.find((a) => PARAMETER_EXPANSION.test(a) && !HOME_OPERAND.test(a));
+        // The value of a search pattern (-S, -G, --word-diff-regex) is text, not a path:
+        // `git diff -S'$PATH'` looks for the literal word.
+        const operands = [];
+        for (let i = 0; i < rest.length; i++) {
+            if (/^(?:-[SG]|--word-diff-regex)$/.test(rest[i])) i++;
+            else if (!/^(?:-[SG].|--word-diff-regex=)/.test(rest[i])) operands.push(rest[i]);
+        }
+        const variable = operands.find((a) => PARAMETER_EXPANSION.test(a));
         if (variable !== undefined) {
             return block(
                 `Blocked: \`git diff ... ${variable}\` holds a variable this hook cannot read; it can name a path outside ` +
@@ -1360,6 +1373,10 @@ function checkSegment(words, state) {
         if (PRIVILEGE.has(cmd)) return block(`Blocked: \`${cmd}\` (privilege escalation) is never run by agents in this repository.`);
         if (!WRAPPERS.has(cmd)) break;
         w = expandWrapperOptions(cmd, w);
+        // unshare -w, nsenter --wd and chroot start their command in another folder.
+        if (cmd === 'unshare' || cmd === 'nsenter' || cmd === 'chroot') {
+            state = Object.assign(Object.create(state), { startsOutside: `\`${cmd}\` starts its command outside the checkout` });
+        }
         if (cmd === 'env') {
             for (let k = 1; k < w.length; k++) {
                 const a = w[k];
@@ -1564,13 +1581,6 @@ function checkSegment(words, state) {
     if (cmd === 'git') {
         const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {});
         if (refusal) return refusal;
-        const homeOperand = args.find((a) => HOME_OPERAND.test(a));
-        if (homeOperand !== undefined) {
-            return block(
-                `Blocked: \`git ... ${homeOperand}\` names a file under the home folder, outside this checkout; the shell ` +
-                    'expands it before git runs, and git reads a file outside a repository as a plain file. Name files inside the checkout.'
-            );
-        }
         if (!state.envCleared) return null;
         return block(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +

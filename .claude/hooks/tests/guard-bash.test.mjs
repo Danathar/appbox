@@ -233,6 +233,9 @@ const allowed = [
     // a substitution in a diff operand, and a variable outside git diff
     'git diff $(git merge-base HEAD origin/main) README.md',
     "git diff -G'end$' README.md",
+    "git diff -S'$PATH' README.md",
+    "git diff -G '\\$HOME' README.md",
+    "git diff --word-diff-regex='$x' README.md",
     'git log "$HOME_DIR"',
     'git commit -m "$msg"',
 ];
@@ -296,6 +299,9 @@ const blocked = [
     ['taskset 1 host/install', /host\/install/],
     ['stdbuf -oL host/appbox-update', /appbox-update/],
     ['unshare host/appbox-update', /appbox-update/],
+    ['unshare -w /tmp git diff -- notes.txt README.md', /outside the checkout/],
+    ['nsenter --wd=/tmp git diff -- notes.txt README.md', /outside the checkout/],
+    ['chroot /tmp git diff -- notes.txt README.md', /outside the checkout/],
     ["script -qc 'host/appbox-update --force' /dev/null", /appbox-update/],
     ["script -qc'host/install' /dev/null", /host\/install/],
     ['make check host/install', /host\/install/],
