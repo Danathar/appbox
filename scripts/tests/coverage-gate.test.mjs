@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -237,6 +237,21 @@ test('the repository thresholds file is valid and covers both host scripts', () 
   const guard = real.lcov_areas['.claude/hooks/guard-bash.mjs'];
   assert.equal(guard.file, '.claude/hooks/guard-bash.mjs');
   assert.ok(Number.isInteger(guard.ceiling.missing_lines) && guard.ceiling.missing_lines >= 0);
+});
+
+// Under kcov the bats shell runs with xtrace on, and the trace of bats' own
+// internals makes kcov drop the script lines that follow (launch.bats once
+// showed appbox-launch at 57% and no entry for appbox-make-launchers). The
+// helpers turn it off at load, so every unit test file must load them or turn
+// it off itself.
+test('every bats unit test file turns off the shell trace kcov enables', () => {
+  const dir = new URL('../../tests/unit/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.bats'));
+  assert.ok(files.includes('launch.bats'));
+  for (const f of files) {
+    const text = readFileSync(new URL(f, dir), 'utf8');
+    assert.match(text, /^(load helpers|set \+x)$/m, `${f} must \`load helpers\` or run \`set +x\``);
+  }
 });
 
 // The CLI's exit status is what fails the Coverage gate check in CI, so these

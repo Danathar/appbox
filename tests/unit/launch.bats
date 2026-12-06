@@ -11,6 +11,14 @@
 # script's mount-namespace check sees it as running in this box; apps in
 # $STUB_RUNNING_ELSEWHERE get a pid with no /proc entry (another box).
 
+# Under kcov (.github/workflows/coverage-gate.yml) the bats shell itself runs
+# with xtrace on, and the trace of bats' own multi-line internals makes kcov
+# lose the script lines that follow, so the scripts under test show far fewer
+# lines run than they ran, or none. Only the scripts need tracing; they run in
+# a child bash that kcov traces through BASH_ENV. helpers.bash does the same for
+# the other bats files. Outside kcov this does nothing.
+set +x
+
 @test "guarded app lists agree across updater and launcher scripts" {
   list() { sed -n 's/^guarded_apps="\(.*\)"$/\1/p' "$1"; }
   root="${BATS_TEST_DIRNAME}/../.."
