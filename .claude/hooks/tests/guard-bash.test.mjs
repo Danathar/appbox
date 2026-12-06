@@ -805,6 +805,41 @@ test('arithmeticNames reads the names between (( and the paren that closes them,
     }
 });
 
+test('arithmeticNames reads the names in an array subscript, which bash evaluates as arithmetic', () => {
+    for (const [input, names] of [
+        ['x=([GIT_CONFIG_COUNT=0]=a)', ['GIT_CONFIG_COUNT']],
+        ['x=(b [HOME=1]+=a)', ['HOME']],
+        ['x[PATH=1]=a', ['PATH']],
+        ['echo ${x[HOME=1]}', ['HOME']],
+        ['echo "${x[HOME=1]}"', ['HOME']],
+        ['echo $[PATH=1]', ['PATH']],
+        ['echo "$[PATH=1]"', ['PATH']],
+        ['x[a[b]]=1', ['a', 'b']],
+        // tests, globs after a non-name and quoted text name nothing
+        ['[ -n x ]', []],
+        ['[[ a == b ]]', []],
+        ['ls *.[ch]', []],
+        ["echo 'x[a]=1'", []],
+        ['echo "[a]=1"', []],
+        ['echo \\[a]=1', []],
+    ]) {
+        assert.deepEqual(arithmeticNames(input), names, JSON.stringify(input));
+    }
+});
+
+test('an array subscript that assigns a settings or config-reach name is refused', () => {
+    for (const [command, reason] of [
+        ['x=([GIT_CONFIG_COUNT=0]=a); git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ['x[GIT_CONFIG_COUNT=0]=a; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ['x=([PATH=1]=a); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+        ['echo ${x[HOME=1]}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+        ['echo $[HOME=1]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ]) {
+        assert.match(checkCommand(command)?.reason ?? '', reason, command);
+    }
+    assert.equal(checkCommand('x=([i=0]=a); git log -1'), null);
+});
+
 test('a harmless arithmetic command does not end the check of the rest of the line', () => {
     assert.match(checkCommand('(( i = 1 )); distrobox rm apps')?.reason ?? '', /distrobox rm/);
 });

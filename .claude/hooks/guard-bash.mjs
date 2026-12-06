@@ -127,7 +127,9 @@
 //     read, mapfile/readarray, `printf -v`, the variable of a for/select
 //     loop, getopts, and let.
 //   - The same names named in an arithmetic command or expansion
-//     (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`), which assign with no NAME=value.
+//     (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`) or an array subscript
+//     (`x[PATH=1]=a`, `x=([HOME=1]=a)`, `$[HOME=1]`), which assign with no
+//     NAME=value.
 //   - git, node, bats or actionlint after a `cd`, `pushd` or `popd` anywhere in
 //     the command line that may leave the checkout: the operand checks resolve
 //     paths against the checkout, and `cd /tmp && git diff -- x .env` ran git
@@ -481,11 +483,46 @@ function assignedNameRefusal(cmd, name) {
 // reader's walkExpanded, so an apostrophe in them opens no quote that would
 // hide a later `(( PATH = 1 ))`. A single `(` opens a subshell, so
 // `( echo PATH )` names nothing.
+//
+// An indexed array subscript is arithmetic too: `x[PATH=1]=a`,
+// `x=([GIT_CONFIG_COUNT=0]=a)`, `${x[HOME=1]}` and the old `$[HOME=1]` all
+// assign. So the names between `[` and its `]` count as assigned when the `[`
+// follows a name character (a subscript, or a glob after a word, which only
+// refuses more) or a `$`, and, outside double quotes, when the `]` is followed
+// by `=` or `+=` (an element of an array list). `[ -n x ]` and `[[ ... ]]`
+// are tests and name nothing.
 const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
+
+// The index of the `]` that closes the `[` at j, or -1.
+function closeBracket(text, j) {
+    let depth = 0;
+    for (let k = j; k < text.length; k++) {
+        if (text[k] === '\\') k++;
+        else if (text[k] === '[') depth++;
+        else if (text[k] === ']' && --depth === 0) return k;
+    }
+    return -1;
+}
+
+function subscriptEnd(text, i, inDouble) {
+    if (text[i] === '$' && text[i + 1] === '[') return closeBracket(text, i + 1);
+    if (text[i] !== '[') return -1;
+    if (/[A-Za-z0-9_]/.test(text[i - 1] ?? '')) return closeBracket(text, i);
+    if (inDouble) return -1;
+    const end = closeBracket(text, i);
+    if (end === -1) return -1;
+    const after = text.slice(end + 1, end + 3);
+    return after[0] === '=' || after === '+=' ? end : -1;
+}
 
 export function arithmeticNames(input) {
     const names = [];
     walkExpanded(input, (text, i, inDouble) => {
+        const sub = subscriptEnd(text, i, inDouble);
+        if (sub !== -1) {
+            names.push(...(text.slice(i + 1, sub).match(ARITHMETIC_NAME) ?? []));
+            return sub + 1;
+        }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
         const end = closeParen(text, i + 1);
         names.push(...(text.slice(i + 2, end).match(ARITHMETIC_NAME) ?? []));
