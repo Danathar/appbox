@@ -86,6 +86,8 @@ const allowed = [
     // a directory change that stays inside the checkout
     'cd tests && git log -1',
     'cd ./tests && git log -1',
+    'x="$(cd tests && git log -1)"',
+    'CDPATH=/tmp; x="$(cd ./tests && git log -1)"',
     'cd "$CLAUDE_PROJECT_DIR" && git log -1',
     'cd nosuchdir && git log -1',
     "cd tests && sh -c 'git log -1'",
@@ -674,6 +676,10 @@ const blocked = [
     ['cd /tmp && eval git log -1', /directory change/],
     ["cd /tmp && eval 'git log -1'", /directory change/],
     ['CDPATH=/tmp; cd tests && git log -1', /directory change/],
+    // a substitution keeps the CDPATH set on the line around it
+    ['CDPATH=/tmp; x="$(cd tests && git log -1)"', /directory change/],
+    ['CDPATH=/tmp; x=$(cd tests && git log -1)', /directory change/],
+    ['CDPATH=/tmp; echo "$(echo "$(cd tests && git log -1)")"', /directory change/],
     ['cd /nosuchdir-appbox && git log -1', /directory change/],
     // a name the reader cannot spell is refused as that, before git is reached
     ['$X tests && git log -1', /running \$X/],

@@ -1727,7 +1727,11 @@ export function checkCommand(command, outer = {}) {
     // substitutions are checked before the segments around them, and a
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
     const segments = tokenize(command);
-    const cdpath = /CDPATH/.test(command) || 'CDPATH' in process.env;
+    // A substitution runs with the CDPATH of the line around it
+    // (`CDPATH=/tmp; x="$(cd x && git log -1)"`), so it is kept on the state
+    // passed down: the substitution's own text does not name it.
+    const cdpath = Boolean(outer.cdpath) || /CDPATH/.test(command) || 'CDPATH' in process.env;
+    state.cdpath = cdpath;
     const left = segments.find((seg) => leavesCheckout(seg, cdpath));
     if (left !== undefined) state.cwdLeft = left.join(' ');
     for (const name of arithmeticNames(command)) {
