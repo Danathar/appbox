@@ -590,10 +590,11 @@ function arithmeticRefusal(name) {
 // Inside `[[ ]]` the operands of -eq, -ne, -lt, -le, -gt and -ge are
 // arithmetic too, so `[[ HOME=7 -eq 7 ]]` and `[[ 1 -lt HOME=7 ]]` assign as
 // `(( HOME = 7 ))` does. `[` and `test` compare the words as integers and
-// assign nothing. A `[[` opens at the start of a command (after `if`, `!`,
-// `while` and the like) and the next `]]` word closes it; the reader splits
-// `&&` and `||` inside it into segments of their own, so an open `[[` carries
-// over to the segments after it. Every name in both operands counts, as for
+// assign nothing. Any `[[` word opens the test (after `time` or `function f`
+// too) and nothing closes it: the reader strips quotes, so a quoted `"]]"`
+// operand is indistinguishable from the closer, and the reader splits `&&` and
+// `||` inside it into segments of their own. So an open `[[` carries over to
+// every later segment. Every name in both operands counts, as for
 // `(( ))`: a name that is only read refuses more, never less.
 const INTEGER_TEST = new Set(['-eq', '-ne', '-lt', '-le', '-gt', '-ge']);
 
@@ -601,8 +602,7 @@ function integerTestRefusal(segments) {
     let open = false;
     for (const words of segments) {
         for (let k = 0; k < words.length; k++) {
-            if (words[k] === '[[' && words.slice(0, k).every((x) => KEYWORDS.has(x))) open = true;
-            else if (words[k] === ']]') open = false;
+            if (words[k] === '[[') open = true;
             else if (open && INTEGER_TEST.has(words[k])) {
                 const what = `[[ ${words[k - 1] ?? ''} ${words[k]} ${words[k + 1] ?? ''} ]]`;
                 for (const name of `${words[k - 1] ?? ''} ${words[k + 1] ?? ''}`.match(ARITHMETIC_NAME) ?? []) {
