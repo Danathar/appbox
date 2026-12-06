@@ -129,7 +129,9 @@ features is blocked.
   array subscript such as `x=([HOME=1]=a)`, a substring offset such as
   `${x:HOME=1}`, a quoted subscript in an `export`, `declare`, `typeset`,
   `local` or `readonly` operand, and the operand after `-v` in `test`, `[`
-  and `[[` (`[ -v 'x[HOME=1]' ]`). Bash evaluates all of these as arithmetic.
+  and `[[` (`[ -v 'x[HOME=1]' ]`), the operands of `-eq`, `-ne`, `-lt`,
+  `-le`, `-gt` and `-ge` in `[[` (`[[ HOME=7 -eq 7 ]]`), and the offset on the
+  special parameters (`${$:HOME=7}`, `${?:`, `${-:`, `${#:`). Bash evaluates all of these as arithmetic.
   A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
   is refused too.
 - **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,

@@ -856,6 +856,15 @@ test('an array subscript that assigns a settings or config-reach name is refused
         ['echo ${*:HOME=1}; git log -1', /^Blocked: /],
         ['echo ${1:HOME=1}; git log -1', /^Blocked: /],
         ['echo ${x:HOME=1; git log -1', /^Blocked: /],
+        ['echo ${$:HOME=7}; git log -1', /^Blocked: /],
+        ['echo ${?:HOME=7}; git log -1', /^Blocked: /],
+        ['echo ${-:HOME=7}; git log -1', /^Blocked: /],
+        ['echo ${#:HOME=7}; git log -1', /^Blocked: /],
+        ['echo ${$:GIT_CONFIG_COUNT=0}; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ['[[ HOME=7 -eq 7 ]]; git log -1', /^Blocked: /],
+        ['[[ 7 -ne PATH=1 ]]; git log -1', /^Blocked: /],
+        ['[[ a -eq 1 && GIT_CONFIG_COUNT=0 -lt 1 ]]; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ["[[ 'x[HOME=7]' -ge 1 ]]; git log -1", /^Blocked: /],
         ['echo "${x[1]:HOME=2}"; git log -1', /^Blocked: /],
         ['x=([PATH=1]=a); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
         ['echo ${x[HOME=1]}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
@@ -864,6 +873,9 @@ test('an array subscript that assigns a settings or config-reach name is refused
         assert.match(checkCommand(command)?.reason ?? '', reason, command);
     }
     assert.equal(checkCommand('x=([i=0]=a); git log -1'), null);
+    for (const harmless of ['echo ${$:1}; git log -1', 'echo ${#:1}; git log -1', 'echo ${?:-HOME=1}; git log -1', '[[ i -eq 7 ]]; git log -1', '[[ $x -lt 3 && j=1 -gt 0 ]]; git log -1', '[ HOME=7 -eq 7 ]; git log -1']) {
+        assert.equal(checkCommand(harmless), null, harmless);
+    }
 });
 
 test('a harmless arithmetic command does not end the check of the rest of the line', () => {
