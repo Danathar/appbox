@@ -517,7 +517,7 @@ function subscriptEnd(text, i, inDouble) {
 // The text after the colon of a substring expansion `${NAME:offset:length}`
 // that starts at i, or null. The offset and length are arithmetic; `:-`, `:=`,
 // `:+` and `:?` are not substring forms.
-const SUBSTRING_HEAD = /^\$\{[!#]?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?:(?![-=+?])/;
+const SUBSTRING_HEAD = /^\$\{[!#]?(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?|[@*]|[0-9]+):(?![-=+?])/;
 function substringArithmetic(text, i) {
     const head = SUBSTRING_HEAD.exec(text.slice(i, i + 400));
     if (!head) return null;
