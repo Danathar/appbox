@@ -46,8 +46,8 @@
         {
             "file": ".claude/hooks/guard-bash.mjs",
             "mutator": "ArrayDeclaration",
-            "original": "const operands = []",
-            "replacement": "const operands = [\"Stryker was here\"]",
+            "original": "[]",
+            "replacement": "[\"Stryker was here\"]",
             "reason": "Equivalent: the extra element is a literal word with no `$`, so the variable search over the operands finds the same words either way."
         },
         {
