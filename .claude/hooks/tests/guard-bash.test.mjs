@@ -632,6 +632,10 @@ const blocked = [
     ['env -C .. node --test .claude/hooks/tests/', /\(`env -C \.\.`\)/],
     ["env -C /tmp sh -c 'git log -1'", /\(`env -C \/tmp`\)/],
     // a git operand under the home folder is read as a plain file outside the checkout
+    ['git diff -- -S "$f"', /holds a variable/],
+    ['git diff -Sfoo "$f"', /holds a variable/],
+    ['git diff "$d"-S README.md', /holds a variable/],
+    ['git diff "$d"/a-Sb', /holds a variable/],
     ['git diff -- "$HOME/.bashrc" README.md', /names a file under the home folder/],
     ['git diff -- "${HOME}/.bashrc" README.md', /names a file under the home folder/],
     ['git diff -- ~/.bashrc README.md', /names a file under the home folder/],

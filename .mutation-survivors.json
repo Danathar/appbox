@@ -42,6 +42,20 @@
             "original": "left <= 0",
             "replacement": "left < 0",
             "reason": "Equivalent in what is counted: left is exactly 0 only when the check lands on the deadline millisecond; the group then starts and a 0 ms timer cuts it at once, and a cut group's mutants are not counted, same as a group that is not run."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "ArrayDeclaration",
+            "original": "const operands = []",
+            "replacement": "const operands = [\"Stryker was here\"]",
+            "reason": "Equivalent: the extra element is a literal word with no `$`, so the variable search over the operands finds the same words either way."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "EqualityOperator",
+            "original": "i < rest.length",
+            "replacement": "i <= rest.length",
+            "reason": "Equivalent: rest[rest.length] is undefined; the loop only skips it or, for the pattern flags, steps past the end, and an undefined operand is never matched by the variable search."
         }
     ]
 }

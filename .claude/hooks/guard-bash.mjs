@@ -671,9 +671,13 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
     if (sub === 'diff') {
         // The value of a search pattern (-S, -G, --word-diff-regex) is text, not a path:
         // `git diff -S'$PATH'` looks for the literal word.
+        // After `--` every word is a path, so `git diff -- -S "$f"` still checks "$f".
         const operands = [];
+        let paths = false;
         for (let i = 0; i < rest.length; i++) {
-            if (/^(?:-[SG]|--word-diff-regex)$/.test(rest[i])) i++;
+            if (paths) operands.push(rest[i]);
+            else if (rest[i] === '--') paths = true;
+            else if (/^(?:-[SG]|--word-diff-regex)$/.test(rest[i])) i++;
             else if (!/^(?:-[SG].|--word-diff-regex=)/.test(rest[i])) operands.push(rest[i]);
         }
         const variable = operands.find((a) => PARAMETER_EXPANSION.test(a));
