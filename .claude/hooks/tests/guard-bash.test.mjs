@@ -82,6 +82,11 @@ const allowed = [
     'echo "$HOME" && git status',
     // arithmetic on other names, and a subshell that only prints a name
     '(( i = 1 )); git log -1',
+    // an integer test on other names, and `[`/`test`, which compare words and assign nothing
+    '[[ 1 -eq 1 ]] && git log -1',
+    '[[ $# -gt 0 ]]; git log -1',
+    '[[ -n a ]] && [[ i -lt 2 ]]; ls -lt; git log -1',
+    'test HOME=7 -eq 7; git log -1',
     '( echo PATH ); git log -1',
     // a directory change that stays inside the checkout
     'cd tests && git log -1',
@@ -640,6 +645,12 @@ const blocked = [
     ['(( HOME = 1 )); git diff HEAD~1 HEAD', /HOME, XDG_CONFIG_HOME or PATH/],
     [': $(( XDG_CONFIG_HOME = 1 )); git log -p -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['(( GIT_CONFIG_COUNT = 0 )); git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    ['[[ HOME=7 -eq 7 ]]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['[[ 1 -lt HOME=7 ]]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['[[ "XDG_CONFIG_HOME=1" -ge 0 ]]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['if [[ GIT_CONFIG_COUNT=0 -ne 1 ]]; then git log -1; fi', /overwrites the GIT_CONFIG_\* settings env/],
+    ['! [[ 1 -le PATH=1 ]]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['[[ -n a && 1 -gt PATH=1 ]]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['x=([GIT_CONFIG_COUNT=0]=a); git log -1', /overwrites the GIT_CONFIG_\* settings env/],
     ['x=([ GIT_CONFIG_COUNT=0 ]=a); git log -1', /overwrites the GIT_CONFIG_\* settings env/],
     ['x=( [ HOME=1 ]=a ); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
