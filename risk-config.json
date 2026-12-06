@@ -65,6 +65,8 @@
                 "ContainerFiles/**",
                 "scripts/appbox.sh",
                 "scripts/claude-desktop-sync",
+                "scripts/appbox-launch",
+                "scripts/appbox-make-launchers",
                 "packages/**",
                 "keys/**",
                 "cosign.pub",
@@ -76,7 +78,7 @@
                 "LICENSE"
             ],
             "required_commands": [
-                "shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync",
+                "shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers",
                 "bats tests/unit",
                 "node scripts/check-policies.mjs",
                 "node --test scripts/tests/*.test.mjs .claude/hooks/tests/*.test.mjs"
