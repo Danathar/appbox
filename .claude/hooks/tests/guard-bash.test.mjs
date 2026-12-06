@@ -819,7 +819,9 @@ test('arithmeticNames reads the names in an array subscript, which bash evaluate
         ['x[a\\]PATH=1]=1', ['a', 'PATH']],
         ['x[1]=a', []],
         ['echo ]$[PATH=1]', ['PATH']],
-        ['x[a"]=1; ((PATH=1))', ['a', 'PATH']],
+        // a quote inside the brackets opens a quote in bash, hiding the later (( ))
+        ['x[a"]=1; ((PATH=1))', ['a']],
+        ['echo a["]"; (( GIT_CONFIG_COUNT = 0 ))', ['GIT_CONFIG_COUNT']],
         // an unclosed `[` assigns nothing and hides nothing after it
         ['echo $[PATH=1 ; ((HOME=1))', ['HOME']],
         ['x[PATH=1', []],
@@ -840,6 +842,12 @@ test('an array subscript that assigns a settings or config-reach name is refused
     for (const [command, reason] of [
         ['x=([GIT_CONFIG_COUNT=0]=a); git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
         ['x[GIT_CONFIG_COUNT=0]=a; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ['echo a["]"; (( GIT_CONFIG_COUNT = 0 )); git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ['echo a["]"; (( HOME = 1 )); git log -1', /^Blocked: /],
+        ["declare -a 'x=([GIT_CONFIG_COUNT=0]=a)'; git log -1", /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ["local -a 'x=([PATH=1]=a)'; git log -1", /^Blocked: /],
+        ["test -v 'x[GIT_CONFIG_COUNT=0]'; git log -1", /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ["[ -v 'x[HOME=1]' ]; git log -1", /^Blocked: /],
         ['x=([PATH=1]=a); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
         ['echo ${x[HOME=1]}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
         ['echo $[HOME=1]; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],

@@ -520,14 +520,17 @@ export function arithmeticNames(input) {
         const sub = subscriptEnd(text, i, inDouble);
         if (sub !== -1) {
             names.push(...(text.slice(i + 1, sub).match(ARITHMETIC_NAME) ?? []));
-            return sub + 1;
+            // Keep walking inside the brackets: a quote there opens a quote in
+            // bash too, so skipping to the `]` would desynchronise the state.
+            return undefined;
         }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
         const end = closeParen(text, i + 1);
         names.push(...(text.slice(i + 2, end).match(ARITHMETIC_NAME) ?? []));
         return end;
     });
-    return names;
+    // A nested subscript is walked again from inside its parent.
+    return [...new Set(names)];
 }
 
 // A name an arithmetic command or expansion assigns: refused for the names the
@@ -1523,11 +1526,28 @@ function checkSegment(words, state) {
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
             const eq = a.indexOf('=');
+            // A quoted list (`declare -a 'x=([HOME=7]=a)'`) is parsed again, so its subscripts assign.
+            if (eq !== -1) {
+                for (const name of arithmeticNames(a)) {
+                    const r = arithmeticRefusal(name);
+                    if (r) return r;
+                }
+            }
             if (eq !== -1 && reachesConfig(a.slice(0, eq))) return blockConfigReach(`${cmd} ${a}`);
             if (!exports && eq !== -1 && a.slice(0, eq).includes('GIT_CONFIG')) return blockSettingsEnvOverwrite(`${cmd} ${a}`);
             if (unexports && removesSettingsEnv(eq === -1 ? a : a.slice(0, eq))) {
                 const flags = args.filter((o) => o.startsWith('-') || o.startsWith('+'));
                 return blockSettingsEnvRemoval([cmd, ...flags, a].join(' '));
+            }
+        }
+    }
+    // `test -v 'x[HOME=7]'` and `[ -v 'x[HOME=7]' ]` evaluate the subscript.
+    if (cmd === 'test' || cmd === '[') {
+        const v = args.indexOf('-v');
+        if (v !== -1 && args[v + 1] !== undefined) {
+            for (const name of arithmeticNames(args[v + 1])) {
+                const r = arithmeticRefusal(name);
+                if (r) return r;
             }
         }
     }
