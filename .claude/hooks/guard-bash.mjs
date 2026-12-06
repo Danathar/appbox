@@ -510,7 +510,6 @@ function subscriptEnd(text, i, inDouble) {
     if (/[A-Za-z0-9_]/.test(text[i - 1] ?? '')) return closeBracket(text, i);
     if (inDouble) return -1;
     const end = closeBracket(text, i);
-    if (end === -1) return -1;
     const after = text.slice(end + 1, end + 3);
     return after[0] === '=' || after === '+=' ? end : -1;
 }

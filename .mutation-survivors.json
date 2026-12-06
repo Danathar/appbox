@@ -49,6 +49,13 @@
             "original": "i < diffWordCount",
             "replacement": "i <= diffWordCount",
             "reason": "Equivalent: rest[diffWordCount] is undefined; the loop only skips it or, for the pattern flags, steps past the end, and an undefined operand is never matched by the variable search."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "EqualityOperator",
+            "original": "k < text.length",
+            "replacement": "k <= text.length",
+            "reason": "Equivalent in closeBracket: text[text.length] is undefined, which is no backslash, `[` or `]`, so the extra pass changes nothing and the loop still ends with -1."
         }
     ]
 }

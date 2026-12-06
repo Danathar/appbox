@@ -815,6 +815,15 @@ test('arithmeticNames reads the names in an array subscript, which bash evaluate
         ['echo $[PATH=1]', ['PATH']],
         ['echo "$[PATH=1]"', ['PATH']],
         ['x[a[b]]=1', ['a', 'b']],
+        ['x[a[b]+PATH=1]=1', ['a', 'b', 'PATH']],
+        ['x[a\\]PATH=1]=1', ['a', 'PATH']],
+        ['x[1]=a', []],
+        ['echo ]$[PATH=1]', ['PATH']],
+        ['x[a"]=1; ((PATH=1))', ['a', 'PATH']],
+        // an unclosed `[` assigns nothing and hides nothing after it
+        ['echo $[PATH=1 ; ((HOME=1))', ['HOME']],
+        ['x[PATH=1', []],
+        ['x=(b [PATH=1', []],
         // tests, globs after a non-name and quoted text name nothing
         ['[ -n x ]', []],
         ['[[ a == b ]]', []],
