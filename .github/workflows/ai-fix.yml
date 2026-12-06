@@ -43,7 +43,8 @@
 # token for fork PRs, and the same-repository test skips them anyway.
 #
 # Afterwards the `ai-fix-requested` label is removed, after a refusal too, so
-# applying it again asks again. It stays only when no credential is configured.
+# applying it again asks again. It stays when no credential is configured, and
+# when the job is skipped (a label a bot applied, or one on a fork PR).
 # Pushes and PRs made with the workflow token do not start CI; the agent's
 # closing comment tells the maintainer to re-run the checks.
 
