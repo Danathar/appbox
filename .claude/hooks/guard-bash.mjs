@@ -17,7 +17,7 @@
 // rebuild the user's real box, or change their notification state.
 //
 // Protocol (https://docs.anthropic.com/en/docs/claude-code/hooks): the hook
-// receives JSON on stdin ({ tool_name, tool_input: { command } }). Exit 0 lets
+// receives JSON on stdin ({ tool_name, tool_input: { command }, cwd }). Exit 0 lets
 // the call proceed; exit 2 blocks it and feeds stderr back to the model. Any
 // failure inside the hook blocks (fail closed).
 //
@@ -132,7 +132,24 @@
 //     the command line that may leave the checkout: the operand checks resolve
 //     paths against the checkout, and `cd /tmp && git diff -- x .env` ran git
 //     outside any repository. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"` stay
-//     allowed.
+//     allowed. `env -C DIR` (`--chdir`) in front of the command counts as a cd
+//     to DIR.
+//   - git, node, bats or actionlint when the session directory the hook is
+//     given (the payload's cwd, kept by the Bash tool from an earlier `cd`) is
+//     outside the checkout. A cd in the same command line does not clear it:
+//     `cd "$CLAUDE_PROJECT_DIR"` has to run as a command of its own first.
+//   - git, node, bats or actionlint started by systemd-run, flatpak-spawn,
+//     bwrap, unshare, nsenter or chroot, whatever options they are given: they start it in the home folder
+//     or a folder and environment their options name, outside what the operand
+//     checks read. Every later word is checked, so a decoy option value or a
+//     quoted command string does not hide it, and so is the command a
+//     systemd-run Exec* unit property (`-p ExecStartPre=...`) runs.
+//   - A git operand that starts with the home folder (`~`, `$HOME`, `${HOME}`,
+//     also as the value of a long option): the shell expands it before git
+//     runs, and git reads a file outside a repository as a plain file.
+//   - A git diff operand holding any other variable (`$PWD/../x`, `$h/x`),
+//     which can name such a file. A `$(...)` substitution is not refused for
+//     this.
 //   node
 //   - `node --test` with options outside the test-runner allowlist, and node
 //     with NODE_OPTIONS or another NODE_* variable set.
@@ -498,6 +515,24 @@ function arithmeticRefusal(name) {
 const PROJECT_DIRECTORY_WORDS = new Set(['$CLAUDE_PROJECT_DIR', '${CLAUDE_PROJECT_DIR}']);
 const DIRECTORY_GATED = new Set(['git', 'node', 'nodejs', 'bats', 'actionlint']);
 
+/**
+ * The starting state for the session directory the hook is given: refuses the
+ * directory-gated commands when it is outside the checkout (a `cd` made in an
+ * earlier Bash call is kept by the tool and reported here). The directory
+ * counts by its real path, or by its text when it cannot be resolved.
+ */
+export function sessionState(cwd) {
+    if (typeof cwd !== 'string' || cwd === '') return {};
+    const root = checkoutRoot();
+    let real = resolve(cwd);
+    try {
+        real = realpathSync(real);
+    } catch {
+        // A directory that cannot be resolved is judged by its text.
+    }
+    return real === root || real.startsWith(`${root}/`) ? {} : { startsOutside: 'the Bash session starts outside the checkout' };
+}
+
 function checkoutRoot() {
     const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
     try {
@@ -537,6 +572,17 @@ export function leavesCheckout(words, cdpath) {
     }
     return !(real === root || real.startsWith(`${root}/`));
 }
+
+// A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
+// (also as the value of a long option, `--file=$HOME/x`). Any word starting with
+// `~` counts: bash expands `~name` to that user's home folder and `~-` to the
+// previous folder.
+// `${HOME:-x}` and `${HOME%/}` expand to it too; `$HOME_DIR` is another variable.
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME(?![A-Za-z0-9_])|~)/;
+
+// A parameter expansion in a word (`$PWD`, `${X}`, `$1`, `$@`), not a `$(...)`
+// substitution or a lone `$`.
+const PARAMETER_EXPANSION = /\$[A-Za-z_{0-9@*#?!$-]/;
 
 function checkGit(args, inlineEnv = {}, exported = {}) {
     let i = 0;
@@ -614,6 +660,35 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
     if (['diff', 'show', 'log', 'blame', 'grep', 'cat-file'].includes(sub)) {
         const secret = rest.map((a) => secretIn(a.replace(/^[^:]*:/, ''))).find((s) => s !== undefined);
         if (secret !== undefined) return block(`Blocked: \`git ${sub}\` would print the secret file ${secret}.`);
+    }
+    const homeOperand = args.find((a) => HOME_OPERAND.test(a));
+    if (homeOperand !== undefined) {
+        return block(
+            `Blocked: \`git ... ${homeOperand}\` names a file under the home folder, outside this checkout; the shell ` +
+                'expands it before git runs, and git reads a file outside a repository as a plain file. Name files inside the checkout.'
+        );
+    }
+    if (sub === 'diff') {
+        // The value of a search pattern (-S, -G, --word-diff-regex) is text, not a path:
+        // `git diff -S'$PATH'` looks for the literal word.
+        // After `--` every word is a path, so `git diff -- -S "$f"` still checks "$f".
+        // Array.of() and the loop-local diffWordCount are deliberate: they keep this block unique for the
+        // .mutation-survivors.json entry. Do not tidy to [] / rest.length without updating that entry.
+        const operands = Array.of();
+        let paths = false;
+        for (let i = 0, diffWordCount = rest.length; i < diffWordCount; i++) {
+            if (paths) operands.push(rest[i]);
+            else if (rest[i] === '--') paths = true;
+            else if (/^(?:-[SG]|--word-diff-regex)$/.test(rest[i])) i++;
+            else if (!/^(?:-[SG].|--word-diff-regex=)/.test(rest[i])) operands.push(rest[i]);
+        }
+        const variable = operands.find((a) => PARAMETER_EXPANSION.test(a));
+        if (variable !== undefined) {
+            return block(
+                `Blocked: \`git diff ... ${variable}\` holds a variable this hook cannot read; it can name a path outside ` +
+                    'this checkout, which git diff prints as a plain file. Write the path or revision out.'
+            );
+        }
     }
     if (sub === 'push') return checkGitPush(rest);
     if (sub === 'reset' && rest.some((a) => /^--ha(?:rd?)?$/.test(a))) {
@@ -789,6 +864,7 @@ const REMOVERS_LIST = ['rm', 'rmdir', 'shred', 'unlink', 'mv', 'truncate'];
 const LOOKTHROUGH = new Set([
     'git', 'node', 'nodejs', ...SHELLS, 'eval', 'source', 'bats', 'systemctl', 'systemd-run', 'flatpak-spawn', 'toolbox',
     'rpm-ostree', 'bootc', ...PRIVILEGE, ...DISTROBOX_NAMES, ...ENGINES, ...APT, ...KILLERS, ...REMOVERS_LIST,
+    'actionlint',
 ]);
 
 const isBoxName = (a) => a === BOX || a === `${BOX}:latest`;
@@ -1303,6 +1379,10 @@ function checkSegment(words, state) {
         if (PRIVILEGE.has(cmd)) return block(`Blocked: \`${cmd}\` (privilege escalation) is never run by agents in this repository.`);
         if (!WRAPPERS.has(cmd)) break;
         w = expandWrapperOptions(cmd, w);
+        // unshare, nsenter and chroot can start their command in another folder (-w, --wd, a new root): whatever their options.
+        if (cmd === 'unshare' || cmd === 'nsenter' || cmd === 'chroot') {
+            state = Object.assign(Object.create(state), { startsOutside: `\`${cmd}\` starts its command outside the checkout` });
+        }
         if (cmd === 'env') {
             for (let k = 1; k < w.length; k++) {
                 const a = w[k];
@@ -1325,6 +1405,19 @@ function checkSegment(words, state) {
                 // environment, the settings env with it; git is refused below.
                 if (a === '-i' || a === '--ignore-environment' || a === '-') {
                     state = Object.assign(Object.create(state), { envCleared: true });
+                }
+                // `env -C DIR` (`--chdir`) starts its command in DIR, as a cd
+                // before it does, so it is judged as one.
+                const chdir =
+                    a === '-C' || a === '--chdir'
+                        ? w[k + 1]
+                        : /^-C./.test(a)
+                          ? a.slice(2)
+                          : a.startsWith('--chdir=')
+                            ? a.slice(8)
+                            : undefined;
+                if (chdir !== undefined && leavesCheckout(['cd', chdir], false)) {
+                    state = Object.assign(Object.create(state), { cwdLeft: `env -C ${chdir}` });
                 }
                 if (['-u', '--unset', '-C', '--chdir', '-a', '--argv0'].includes(a)) {
                     k++;
@@ -1439,6 +1532,14 @@ function checkSegment(words, state) {
         const expr = args.find((a) => a.includes('GIT_CONFIG') || a.includes('$'));
         if (expr !== undefined) return blockSettingsEnvOverwrite(`let ${expr}`);
     }
+    if (state.startsOutside && DIRECTORY_GATED.has(cmd)) {
+        return block(
+            `Blocked: ${state.startsOutside}, so \`${cmd}\` would run outside it, and every operand check here ` +
+                'resolves paths against the checkout: outside any repository `git diff -- a b` prints both files. ' +
+                'A cd in the same command line does not clear this: run `cd "$CLAUDE_PROJECT_DIR"` on its own ' +
+                'first, then run the command from the checkout without a wrapper that moves it.'
+        );
+    }
     if (state.cwdLeft && DIRECTORY_GATED.has(cmd)) {
         return block(
             `Blocked: a directory change in this command line (\`${state.cwdLeft}\`) may move the shell out of this ` +
@@ -1485,7 +1586,8 @@ function checkSegment(words, state) {
     }
     if (cmd === 'git') {
         const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {});
-        if (refusal || !state.envCleared) return refusal;
+        if (refusal) return refusal;
+        if (!state.envCleared) return null;
         return block(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
                 'settings env in .claude/settings.json that stops a committed repository folder from running a ' +
@@ -1506,10 +1608,27 @@ function checkSegment(words, state) {
     if (PID_KILLERS.has(cmd)) return checkPidKill(cmd, args, words, xargsFed, state);
     if (REMOVERS.has(cmd)) return checkRemover(cmd, args);
     if (cmd === 'find') return checkFindExec(args, state);
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
-        // Look through to the command they run, wherever it starts.
+    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
+        // They start their command in a folder and environment of their own
+        // (systemd-run: the home folder, or what --working-directory, --setenv
+        // and -p name; flatpak-spawn: --directory, --env; bwrap: --chdir), so
+        // whatever options they are given it is checked as run outside the checkout.
+        const outside = Object.create(state);
+        outside.startsOutside = `\`${cmd}\` starts its command outside the checkout`;
+        // A unit property that runs a command (`-p 'ExecStartPre=git log -p'`,
+        // `--property=ExecStopPost=...`) runs it as the unit does. Its value may
+        // start with the prefixes systemd reads (-, @, :, +, !).
+        for (const a of args) {
+            const exec = /^(?:--property=|-p)?Exec\w*=[-@:+!]*(.*)/s.exec(a);
+            const r = exec && checkCommand(exec[1], outside);
+            if (r) return r;
+        }
         const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
-        return at === -1 ? null : checkSegment(args.slice(at), Object.create(state));
+        const r = at === -1 ? null : checkSegment(args.slice(at), outside);
+        // The first match can be an option value (`--description cat git diff`),
+        // and the command can sit in a quoted string (`script -qc 'git diff'`):
+        // every later word is read too, as behind a program this hook does not list.
+        return r ?? checkUnlistedProgram(w, inlineEnv, outside, stdinFrom);
     }
     if (READERS.has(cmd)) return null;
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
@@ -1562,7 +1681,7 @@ export function main(check = checkCommand, budgetMs = BUDGET_MS) {
         const command = payload?.tool_input?.command;
         if (typeof command !== 'string' || !command.trim()) process.exit(0);
         startBudget(budgetMs);
-        const result = check(command);
+        const result = check(command, sessionState(payload.cwd));
         if (result) {
             process.stderr.write(`guard-bash: ${result.reason}\n`);
             process.exit(2);
