@@ -522,16 +522,34 @@ function assignedNameRefusal(cmd, name) {
 // An array subscript is arithmetic too: `x[PATH=1]=a`, `x=([HOME=1]=a)`,
 // `${x[HOME=1]}` and `$[HOME=1]` all assign. A `[` opens one after a name
 // character, `]` or `$`, or at the start of a word that is not `[ ` or `[[`
-// (the `test` commands); inside double quotes only `$[` and `${x[` count, as
+// (the `test` commands) unless it is inside an open `NAME=( ... )` list, where
+// any word-start `[` opens one; inside double quotes only `$[` and `${x[` count, as
 // `"a[PATH]"` is text there. Its names are read up to the matching `]`, and the
 // walk goes on inside it, so a quote there is tracked as bash tracks it and
 // cannot hide a later `(( PATH = 1 ))`. A glob such as `ls [HOME]*` is read as a
 // subscript too, which only refuses more.
 const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
 
+// True when index i is inside a compound array assignment (`NAME=(` or
+// `NAME+=(`) whose paren is still open. Bash reads a word-start `[` there up to
+// the matching `]`, spaces included, so `x=([ HOME=1 ]=a)` assigns.
+function inArrayList(text, i) {
+    const before = text.slice(0, i);
+    const opens = [...before.matchAll(/[\w\]]\+?=\(/g)];
+    if (opens.length === 0) return false;
+    const last = opens[opens.length - 1];
+    let depth = 1;
+    for (const c of before.slice(last.index + last[0].length)) {
+        if (c === '(') depth++;
+        else if (c === ')' && --depth === 0) return false;
+    }
+    return true;
+}
+
 function opensSubscript(text, i, inDouble) {
     if (inDouble && text[i - 1] !== '$' && !/\$\{[^}]*$/.test(text.slice(0, i))) return false;
     if (/[\w\]$]/.test(text[i - 1] ?? ' ')) return true;
+    if (/[\s(]/.test(text[i - 1] ?? ' ') && inArrayList(text, i)) return true;
     return /[\s(]/.test(text[i - 1] ?? ' ') && !/[\s[]/.test(text[i + 1] ?? ' ');
 }
 
