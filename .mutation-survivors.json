@@ -42,6 +42,13 @@
             "original": "left <= 0",
             "replacement": "left < 0",
             "reason": "Equivalent in what is counted: left is exactly 0 only when the check lands on the deadline millisecond; the group then starts and a 0 ms timer cuts it at once, and a cut group's mutants are not counted, same as a group that is not run."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "EqualityOperator",
+            "original": "i < diffWordCount",
+            "replacement": "i <= diffWordCount",
+            "reason": "Equivalent: rest[diffWordCount] is undefined; the loop only skips it or, for the pattern flags, steps past the end, and an undefined operand is never matched by the variable search."
         }
     ]
 }
