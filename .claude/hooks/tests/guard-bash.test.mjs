@@ -863,6 +863,8 @@ test('an array subscript that assigns a settings or config-reach name is refused
         ['echo ${$:GIT_CONFIG_COUNT=0}; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
         ['[[ HOME=7 -eq 7 ]]; git log -1', /^Blocked: /],
         ['[[ 7 -ne PATH=1 ]]; git log -1', /^Blocked: /],
+        ['[[ -n a && GIT_CONFIG_COUNT=0 -eq 0 && -n b ]]; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
+        ['echo ${!:HOME=7}; git log -1', /^Blocked: /],
         ['[[ a -eq 1 && GIT_CONFIG_COUNT=0 -lt 1 ]]; git log -1', /^Blocked: `\(\( GIT_CONFIG_COUNT \)\)` /],
         ["[[ 'x[HOME=7]' -ge 1 ]]; git log -1", /^Blocked: /],
         ['echo "${x[1]:HOME=2}"; git log -1', /^Blocked: /],
@@ -873,7 +875,7 @@ test('an array subscript that assigns a settings or config-reach name is refused
         assert.match(checkCommand(command)?.reason ?? '', reason, command);
     }
     assert.equal(checkCommand('x=([i=0]=a); git log -1'), null);
-    for (const harmless of ['echo ${$:1}; git log -1', 'echo ${#:1}; git log -1', 'echo ${?:-HOME=1}; git log -1', '[[ i -eq 7 ]]; git log -1', '[[ $x -lt 3 && j=1 -gt 0 ]]; git log -1', '[ HOME=7 -eq 7 ]; git log -1']) {
+    for (const harmless of ['echo ${$:1}; git log -1', 'echo ${#:1}; git log -1', 'echo ${?:-HOME=1}; git log -1', '[[ i -eq 7 ]]; git log -1', '[[ $x -lt 3 && j=1 -gt 0 ]]; git log -1', '[ HOME=7 -eq 7 ]; git log -1', '[[ -n a && i -eq 7 ]] && git log -1', 'echo ${!:1}; git log -1']) {
         assert.equal(checkCommand(harmless), null, harmless);
     }
 });

@@ -517,7 +517,7 @@ function subscriptEnd(text, i, inDouble) {
 // The text after the colon of a substring expansion `${NAME:offset:length}`
 // that starts at i, or null. The offset and length are arithmetic; `:-`, `:=`,
 // `:+` and `:?` are not substring forms.
-const SUBSTRING_HEAD = /^\$\{[!#]?(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?|[@*$?#-]|[0-9]+):(?![-=+?])/;
+const SUBSTRING_HEAD = /^\$\{[!#]?(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?|[@*$?#!-]|[0-9]+):(?![-=+?])/;
 function substringArithmetic(text, i) {
     const head = SUBSTRING_HEAD.exec(text.slice(i, i + 400));
     if (!head) return null;
@@ -1578,7 +1578,7 @@ function checkSegment(words, state) {
     // and -ge as arithmetic (`[` and `test` do not).
     // A test after `&&` or `||` is its own segment, so a segment that ends in
     // `]]` is read as inside one too.
-    if (words.includes('[[') || words[words.length - 1] === ']]') {
+    if (state.inTest || words.includes('[[') || words[words.length - 1] === ']]') {
         for (let v = 0; v < words.length; v++) {
             if (!/^-(?:eq|ne|lt|le|gt|ge)$/.test(words[v])) continue;
             for (const operand of [words[v - 1], words[v + 1]]) {
@@ -1750,7 +1750,15 @@ export function checkCommand(command, outer = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
+    // A `[[ ... ]]` can span several segments (`[[ -n a && X=0 -eq 0 && -n b ]]`
+    // splits at each `&&`), so remember whether one is still open.
+    let openTest = false;
     for (const words of segments) {
+        const opens = words.lastIndexOf('[[');
+        const closes = words.lastIndexOf(']]');
+        state.inTest = openTest || opens !== -1;
+        if (opens > closes) openTest = true;
+        else if (closes !== -1) openTest = false;
         const r = checkSegment(words, state);
         if (r) return r;
     }
