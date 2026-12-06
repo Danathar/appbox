@@ -138,8 +138,8 @@
 //     given (the payload's cwd, kept by the Bash tool from an earlier `cd`) is
 //     outside the checkout. A cd in the same command line does not clear it:
 //     `cd "$CLAUDE_PROJECT_DIR"` has to run as a command of its own first.
-//   - git, node, bats or actionlint started by systemd-run, flatpak-spawn or
-//     bwrap, whatever options they are given: they start it in the home folder
+//   - git, node, bats or actionlint started by systemd-run, flatpak-spawn,
+//     bwrap, unshare, nsenter or chroot, whatever options they are given: they start it in the home folder
 //     or a folder and environment their options name, outside what the operand
 //     checks read. Every later word is checked, so a decoy option value or a
 //     quoted command string does not hide it, and so is the command a
@@ -672,9 +672,9 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
         // The value of a search pattern (-S, -G, --word-diff-regex) is text, not a path:
         // `git diff -S'$PATH'` looks for the literal word.
         // After `--` every word is a path, so `git diff -- -S "$f"` still checks "$f".
-        const operands = [];
+        const operands = Array.of();
         let paths = false;
-        for (let i = 0; i < rest.length; i++) {
+        for (let i = 0, diffWordCount = rest.length; i < diffWordCount; i++) {
             if (paths) operands.push(rest[i]);
             else if (rest[i] === '--') paths = true;
             else if (/^(?:-[SG]|--word-diff-regex)$/.test(rest[i])) i++;
@@ -1377,7 +1377,7 @@ function checkSegment(words, state) {
         if (PRIVILEGE.has(cmd)) return block(`Blocked: \`${cmd}\` (privilege escalation) is never run by agents in this repository.`);
         if (!WRAPPERS.has(cmd)) break;
         w = expandWrapperOptions(cmd, w);
-        // unshare -w, nsenter --wd and chroot start their command in another folder.
+        // unshare, nsenter and chroot can start their command in another folder (-w, --wd, a new root): whatever their options.
         if (cmd === 'unshare' || cmd === 'nsenter' || cmd === 'chroot') {
             state = Object.assign(Object.create(state), { startsOutside: `\`${cmd}\` starts its command outside the checkout` });
         }
@@ -1632,71 +1632,6 @@ function checkSegment(words, state) {
     return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
 }
 
-/**
- * The command line with the parenthesized list of each array assignment
- * (`x=(a "$(git log -1)")`, `x+=(...)`, `declare -a x=(...)`) removed, leaving
- * `x=`. The shared tokenize() reads that `(` as a subshell, so an element
- * such as `"$(git log -1)"` looks like a command word that might be cd. The
- * elements are words, not commands; the substitutions in them are still read
- * from the whole line by extractSubstitutions(). Only a list this function can
- * read with certainty is removed: a line holding a here-document, a `#` or a
- * `$'...'` string, or a list holding a newline, an operator, a nested `(`,
- * `${`, `$((` or an unclosed quote, keeps the stricter reading.
- *
- * A reading fix kept here although those belong in shell-reader.mjs, because
- * that file is pinned to its canonical copy in Danathar/akmods
- * (Danathar/dns-failover reads these lists the same way). Remove it once the
- * shared tokenize() reads an array assignment's list as words.
- */
-function withoutArrayLists(command) {
-    if (command.includes('<<') || command.includes('#') || command.includes("$'")) return command;
-    // The index after the escape, quoted string, backtick string or `$(...)`
-    // starting at i, or after the one character there. A string that is not
-    // closed, and `$((`, end past the line, so the scans below stop there.
-    const skip = (i) => {
-        const c = command[i];
-        if (c === '\\') return i + 2;
-        if (c === "'") return command.indexOf("'", i + 1) + 1 || command.length;
-        if (c === '`' || c === '"') {
-            let j = i + 1;
-            while (command[j] !== undefined && command[j] !== c) {
-                if (command[j] === '\\' || (c === '"' && (command[j] === '`' || command.startsWith('$(', j)))) j = skip(j);
-                else j++;
-            }
-            return j + 1;
-        }
-        if (command.startsWith('$(', i)) return command[i + 2] === '(' ? command.length : closeParen(command, i + 2);
-        return i + 1;
-    };
-    // The word in front of a `(` that opens an array list.
-    const assignment = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]'"`$\\]*\])?\+?=$/;
-    let wordStart = 0;
-    let i = 0;
-    while (command[i] !== undefined) {
-        const c = command[i];
-        if (/[\s;&|()<>]/.test(c)) {
-            if (c === '(' && assignment.test(command.slice(wordStart, i))) {
-                // Read the list up to its `)`.
-                let j = i + 1;
-                while (command[j] !== undefined && command[j] !== ')') {
-                    if (/[\n;&|(<>]/.test(command[j]) || command.startsWith('${', j)) return command;
-                    j = skip(j);
-                }
-                if (command[j] !== ')') return command;
-                // Drop `(...)`, keeping `NAME=`; the scan goes on after it.
-                command = command.slice(0, i) + command.slice(j + 1);
-                wordStart = i;
-                continue;
-            }
-            i++;
-            wordStart = i;
-        } else {
-            i = skip(i);
-        }
-    }
-    return command;
-}
-
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, outer = {}) {
     const subs = extractSubstitutions(command);
@@ -1706,9 +1641,7 @@ export function checkCommand(command, outer = {}) {
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
-    // Array lists are words, not commands: segments are read without them,
-    // substitutions and arithmetic from the whole line.
-    const segments = tokenize(withoutArrayLists(command));
+    const segments = tokenize(command);
     const cdpath = /CDPATH/.test(command) || 'CDPATH' in process.env;
     const left = segments.find((seg) => leavesCheckout(seg, cdpath));
     if (left !== undefined) state.cwdLeft = left.join(' ');

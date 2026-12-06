@@ -28,6 +28,13 @@ const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8')
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
 
+// Allow rows this gate refuses on purpose, as akmods does. The shared tokenizer
+// reads an array list's `(` as a subshell, so `x=("$(git log -1)")` looks like
+// a command word that might be `cd`. Reading the list as words would also let
+// `x=($[GIT_CONFIG_COUNT=0])` overwrite the settings env, so the owner keeps it
+// refused. Each id is asserted to still be refused.
+const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
+
 const KNOWN_GAPS = new Set([
     'redirect-write',
     'redirect-write-before-command',
@@ -92,6 +99,15 @@ test('each fleet spelling of a prefix rule covers the prefix, at a word boundary
     assert.ok(!covered('git diffx', allowPrefixes({ permissions: { allow: ['Bash(git diff:*)'] } })));
 });
 
+test('every over-refused row is an allow row that runs here', () => {
+    for (const id of OVER_REFUSED) {
+        const row = rowsById.get(id);
+        assert.ok(row, `OVER_REFUSED names ${id}, which is not in the corpus`);
+        assert.equal(row.verdict, 'allow', `${id} is not an allow row`);
+        assert.ok(applies(row), `${id} does not run here; remove it from OVER_REFUSED`);
+    }
+});
+
 test('every known gap names a reachable refuse row', () => {
     for (const id of KNOWN_GAPS) {
         const row = rowsById.get(id);
@@ -104,7 +120,10 @@ test('every known gap names a reachable refuse row', () => {
 for (const row of corpus.rows.filter(applies)) {
     test(`${row.verdict} ${row.id}: ${row.command}`, () => {
         const got = decide(row.command, row.cwd === 'outside');
-        if (KNOWN_GAPS.has(row.id)) {
+        if (OVER_REFUSED.has(row.id)) {
+            assert.equal(got, 'refuse',
+                `the gate now allows ${row.id}; remove it from OVER_REFUSED`);
+        } else if (KNOWN_GAPS.has(row.id)) {
             assert.equal(got, 'allow',
                 `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
         } else {

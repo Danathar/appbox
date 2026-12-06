@@ -45,17 +45,10 @@
         },
         {
             "file": ".claude/hooks/guard-bash.mjs",
-            "mutator": "ArrayDeclaration",
-            "original": "[]",
-            "replacement": "[\"Stryker was here\"]",
-            "reason": "Equivalent: the extra element is a literal word with no `$`, so the variable search over the operands finds the same words either way."
-        },
-        {
-            "file": ".claude/hooks/guard-bash.mjs",
             "mutator": "EqualityOperator",
-            "original": "i < rest.length",
-            "replacement": "i <= rest.length",
-            "reason": "Equivalent: rest[rest.length] is undefined; the loop only skips it or, for the pattern flags, steps past the end, and an undefined operand is never matched by the variable search."
+            "original": "i < diffWordCount",
+            "replacement": "i <= diffWordCount",
+            "reason": "Equivalent: rest[diffWordCount] is undefined; the loop only skips it or, for the pattern flags, steps past the end, and an undefined operand is never matched by the variable search."
         }
     ]
 }

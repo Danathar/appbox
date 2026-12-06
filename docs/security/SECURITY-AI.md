@@ -141,7 +141,8 @@ features is blocked.
   after a `cd` made in an earlier call; run `cd "$CLAUDE_PROJECT_DIR"` on its
   own first.
 - **Launchers that move the command:** `git`, `node`, `bats` or `actionlint`
-  started through `systemd-run`, `flatpak-spawn` or `bwrap` is refused
+  started through `systemd-run`, `flatpak-spawn`, `bwrap`, `unshare`, `nsenter`
+  or `chroot` is refused
   whatever their options say. They can start it in another folder or with
   another environment (`--directory`, `--env=HOME=...`, `--clear-env`,
   `--chdir`, `--working-directory`, a unit property such as

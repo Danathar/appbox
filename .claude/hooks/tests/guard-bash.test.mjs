@@ -631,11 +631,12 @@ const blocked = [
     ['env --chdir=/tmp git log -1', /\(`env -C \/tmp`\)/],
     ['env -C .. node --test .claude/hooks/tests/', /\(`env -C \.\.`\)/],
     ["env -C /tmp sh -c 'git log -1'", /\(`env -C \/tmp`\)/],
-    // a git operand under the home folder is read as a plain file outside the checkout
+    // a git diff operand holding a variable can name a file outside the checkout
     ['git diff -- -S "$f"', /holds a variable/],
     ['git diff -Sfoo "$f"', /holds a variable/],
     ['git diff "$d"-S README.md', /holds a variable/],
     ['git diff "$d"/a-Sb', /holds a variable/],
+    // a git operand under the home folder is read as a plain file outside the checkout
     ['git diff -- "$HOME/.bashrc" README.md', /names a file under the home folder/],
     ['git diff -- "${HOME}/.bashrc" README.md', /names a file under the home folder/],
     ['git diff -- ~/.bashrc README.md', /names a file under the home folder/],
@@ -901,56 +902,15 @@ test('the session directory counts by its real path, and an empty one is not jud
     }
 });
 
-test('an array assignment list is read as words, and what it substitutes is still checked', () => {
+test('an array assignment list keeps the stricter reading', () => {
+    // The list's `(` reads as a subshell, so these are refused as before, and
+    // arithmetic in a list cannot overwrite the settings env unseen.
     for (const command of [
         'x=("$(git log -1)")',
-        'x+=("$(git log -1)"); git log -1',
-        'x=(a "b )" \'c )\' d\\) "e \\" `echo f`" `echo g` $(echo h)); git log -1',
-        'declare -a x=("$(git log -1)")',
-        'x[0]=("$(git log -1)")',
         'x=(cd /tmp); git log -1',
-        'abc=("$(git log -1)")',
-        'x[10]=("$(git log -1)")',
-        // escapes, quotes and substitutions inside a list are stepped over whole
-        'x=("$(git log -1)" \\;)',
-        'x=("$(git log -1)" \'a;b\')',
-        'x=("$(git log -1)" "a;b" `c;d`)',
-        'x=("$(git log -1)" "a\\"b")',
-        'x=("$(git log -1)" "it\'s")',
-        'x=("$(git log -1)" "`echo \'"\'`")',
-        'x=("$(git log -1)" "$(printf \'"\')")',
-        'x=("$(git log -1)" `echo \'$(\' `)',
-        'x=("$(git log -1)" $y $(echo h))',
-    ]) {
-        assert.equal(checkCommand(command), null, command);
-    }
-    for (const command of [
+        'x=($[GIT_CONFIG_COUNT=0]); git log -1',
         'x=("$(git log --output=x -1)")',
-        'x=("`git log --output=x -1`")',
         'x=("$(cd /tmp && git log -1)")',
-        'x=(a); cd /tmp; git log -1',
-        'x=("a"); cd /tmp; git log -1',
-        // not an array assignment: the word before `(` is not `NAME=`
-        '1x=("$(git log -1)")',
-        'x=a("$(git log -1)")',
-        '(x= cd /tmp); git log -1',
-        'x=("$(git log -1)" ${)',
-        // a subshell, not an array
-        '("$(echo cd)" /tmp); git log -1',
-        // lists that cannot be read with certainty keep the stricter reading
-        'x=("$(git log -1)") # note',
-        'x=("$(git log -1)"); cat <<EOF\nEOF',
-        'x=("$(git log -1)" $\'a\')',
-        'x=("$(git log -1)"\n)',
-        'x=("$(git log -1)" ${y})',
-        'x=("$(git log -1)" $((1)))',
-        'x=("$(git log -1)" "$((1))")',
-        'x=("$(git log -1)" "open)',
-        'x=("$(git log -1)" \'open)',
-        'x=("$(git log -1)" `open)',
-        'x=("$(git log -1)" "`open)',
-        'x=("$(git log -1)"',
-        'x=("$(git log -1)" \\',
     ]) {
         assert.ok(checkCommand(command)?.blocked, command);
     }
