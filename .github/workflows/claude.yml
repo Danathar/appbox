@@ -67,8 +67,27 @@ on:
   pull_request_review:
     types: [submitted]
 
+# Only a run that the job below will start joins the per-number queue; every
+# other run gets a group of its own. A group holds one pending run and a newer
+# one replaces it, even with cancel-in-progress false, so a skipped run in the
+# shared group would silently cancel a waiting request. The condition here must
+# stay the same as the job's `if:` (scripts/tests/request-workflows.test.mjs).
 concurrency:
-  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: >-
+    ${{ (
+      github.event.sender.type != 'Bot' && (
+        (
+          github.event_name != 'pull_request_review' &&
+          contains(github.event.comment.body, '@claude') &&
+          !startsWith(github.event.comment.body, '/ai-fix') &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+        ) || (
+          github.event_name == 'pull_request_review' &&
+          contains(github.event.review.body, '@claude') &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)
+        )
+      )
+    ) && format('claude-{0}', github.event.issue.number || github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: false
 
 permissions: {}
