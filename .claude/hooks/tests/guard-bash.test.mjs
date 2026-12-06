@@ -57,6 +57,7 @@ const allowed = [
     // `launch` and `make-launchers` are machine scripts only in libexec/appbox
     'tools/launch',
     'tools/make-launchers',
+    'bash tools/launch',
     '/usr/libexec/appbox-other/launch',
     '/usr/libexec/appbox/sub/make-launchers',
     '/usr/libexec/appbox/other-helper',

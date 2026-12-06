@@ -216,7 +216,7 @@ function inLibexecAppbox(dir) {
         else if (part !== '' && part !== '.') parts.push(part);
     }
     const n = parts.length;
-    if (n === 0 || !partIs(parts[n - 1], 'appbox')) return false;
+    if (!partIs(parts[n - 1], 'appbox')) return false;
     return n === 1 ? !dir.startsWith('/') : partIs(parts[n - 2], 'libexec');
 }
 
