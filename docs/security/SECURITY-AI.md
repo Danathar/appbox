@@ -129,7 +129,8 @@ features is blocked.
   runs as `git`. This covers a prefix such as `PATH=... git log`, a statement
   of its own, `env`, `export`, `declare`, `typeset`, `local`, `readonly`,
   `read`, `mapfile`, `readarray`, `printf -v`, a `for` or `select` loop
-  variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`.
+  variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`, also
+  inside an array subscript such as `x[HOME=1]=a` or `x=([HOME=1]=a)`.
   A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
   is refused too.
 - **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,

@@ -130,7 +130,9 @@
 //     read, mapfile/readarray, `printf -v`, the variable of a for/select
 //     loop, getopts, and let.
 //   - The same names named in an arithmetic command or expansion
-//     (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`), which assign with no NAME=value.
+//     (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`), which assign with no NAME=value,
+//     and in an array subscript (`x[PATH=1]=a`, `x=([HOME=1]=a)`,
+//     `${x[HOME=1]}`, `$[HOME=1]`), which bash also evaluates as arithmetic.
 //   - git, node, bats or actionlint after a `cd`, `pushd` or `popd` anywhere in
 //     the command line that may leave the checkout: the operand checks resolve
 //     paths against the checkout, and `cd /tmp && git diff -- x .env` ran git
@@ -516,11 +518,39 @@ function assignedNameRefusal(cmd, name) {
 // reader's walkExpanded, so an apostrophe in them opens no quote that would
 // hide a later `(( PATH = 1 ))`. A single `(` opens a subshell, so
 // `( echo PATH )` names nothing.
+//
+// An array subscript is arithmetic too: `x[PATH=1]=a`, `x=([HOME=1]=a)`,
+// `${x[HOME=1]}` and `$[HOME=1]` all assign. A `[` opens one after a name
+// character, `]` or `$`, or at the start of a word that is not `[ ` or `[[`
+// (the `test` commands); inside double quotes only `$[` and `${x[` count, as
+// `"a[PATH]"` is text there. Its names are read up to the matching `]`, and the
+// walk goes on inside it, so a quote there is tracked as bash tracks it and
+// cannot hide a later `(( PATH = 1 ))`. A glob such as `ls [HOME]*` is read as a
+// subscript too, which only refuses more.
 const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
+
+function opensSubscript(text, i, inDouble) {
+    if (inDouble && text[i - 1] !== '$' && !/\$\{[^}]*$/.test(text.slice(0, i))) return false;
+    if (/[\w\]$]/.test(text[i - 1] ?? ' ')) return true;
+    return /[\s(]/.test(text[i - 1] ?? ' ') && !/[\s[]/.test(text[i + 1] ?? ' ');
+}
+
+function subscriptEnd(text, i) {
+    let depth = 0;
+    for (let j = i; j < text.length; j++) {
+        if (text[j] === '[') depth++;
+        else if (text[j] === ']' && --depth === 0) return j;
+    }
+    return text.length;
+}
 
 export function arithmeticNames(input) {
     const names = [];
     walkExpanded(input, (text, i, inDouble) => {
+        if (text[i] === '[' && opensSubscript(text, i, inDouble)) {
+            names.push(...(text.slice(i + 1, subscriptEnd(text, i)).match(ARITHMETIC_NAME) ?? []));
+            return undefined;
+        }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
         const end = closeParen(text, i + 1);
         names.push(...(text.slice(i + 2, end).match(ARITHMETIC_NAME) ?? []));
