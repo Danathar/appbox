@@ -42,9 +42,11 @@
 # `pull_request_target`. The `pull_request: labeled` trigger gets a read-only
 # token for fork PRs, and the same-repository test skips them anyway.
 #
-# Afterwards the `ai-fix-requested` label is removed, so applying it again
-# asks again. Pushes and PRs made with the workflow token do not start CI; the
-# agent's closing comment tells the maintainer to re-run the checks.
+# Afterwards the `ai-fix-requested` label is removed, after a refusal too, so
+# applying it again asks again. It stays when no credential is configured, and
+# when the job is skipped (a label a bot applied, or one on a fork PR).
+# Pushes and PRs made with the workflow token do not start CI; the agent's
+# closing comment tells the maintainer to re-run the checks.
 
 name: AI fix
 
@@ -56,8 +58,30 @@ on:
   issue_comment:
     types: [created]
 
+# Only a run that the job below will start joins the per-number queue; every
+# other run gets a group of its own. A group holds one pending run and a newer
+# one replaces it, even with cancel-in-progress false, so a skipped run (an
+# unrelated comment or label) in the shared group would silently cancel a
+# waiting request. The condition here must stay the same as the job's `if:`
+# (scripts/tests/request-workflows.test.mjs).
 concurrency:
-  group: ai-fix-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: >-
+    ${{ (
+      github.event.sender.type != 'Bot' && (
+        (
+          github.event_name == 'issues' &&
+          github.event.label.name == 'ai-fix-requested'
+        ) || (
+          github.event_name == 'pull_request' &&
+          github.event.label.name == 'ai-fix-requested' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        ) || (
+          github.event_name == 'issue_comment' &&
+          startsWith(github.event.comment.body, '/ai-fix') &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+        )
+      )
+    ) && format('ai-fix-{0}', github.event.issue.number || github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: false
 
 permissions: {}
@@ -275,7 +299,7 @@ jobs:
       # would allow writes anywhere on the runner.
       - name: Apply verified fixes
         if: steps.target.outputs.proceed == 'true' && steps.auth.outputs.configured == 'true'
-        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1.0.295
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         with:
@@ -302,7 +326,7 @@ jobs:
             --allowedTools "Read,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git push -u origin HEAD),Bash(gh pr create --repo Danathar/appbox --base main:*),Bash(gh pr view --repo Danathar/appbox:*),Bash(gh pr diff --repo Danathar/appbox:*),Bash(gh pr comment --repo Danathar/appbox:*),Bash(gh issue view --repo Danathar/appbox:*),Bash(gh issue comment --repo Danathar/appbox:*),Bash(${{ runner.temp }}/gh-review-read.sh:*),Bash(bats tests/unit:*),Bash(shellcheck:*),Bash(bash -n:*),Bash(node --test scripts/tests/),Bash(node --test .claude/hooks/tests/)"
 
       - name: Clear the request label
-        if: always() && steps.auth.outputs.configured == 'true' && (github.event_name == 'issues' || github.event_name == 'pull_request')
+        if: always() && steps.auth.outputs.configured != 'false' && (github.event_name == 'issues' || github.event_name == 'pull_request')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
