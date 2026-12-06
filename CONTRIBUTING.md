@@ -24,7 +24,8 @@ file is the short version.
 | `*.md`, `docs/`, `tests/`                              | Nothing to deploy                                                       |
 
 The image sources are `ContainerFiles/`, `scripts/appbox.sh`,
-`scripts/claude-desktop-sync`, `packages/`, `keys/` (the base image's
+`scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+`scripts/appbox-make-launchers`, `packages/`, `keys/` (the base image's
 signing key) and `.github/workflows/build-appbox.yml`. `cosign.pub` is the
 key every machine checks the image signature against before a rebuild, so
 changing it without also rotating the CI signing secret stops every machine
@@ -45,9 +46,11 @@ Two ordering rules follow from this:
   The image is public. Add the vendor's apt repo and install at box start from
   an init hook, the way `scripts/claude-desktop-sync` does. Only apps whose
   licence allows redistribution (Signal is AGPL-3.0) are baked in.
-- **An open app is never touched.** Init hooks install only, never upgrade,
-  and always exit 0. Upgrades happen in `host/appbox-update`, only for closed
-  apps listed in `guarded_apps`.
+- **An open app's files are never changed.** Init hooks install only, never
+  upgrade, and always exit 0. While an app is open, `host/appbox-update` only
+  downloads its update. Upgrades happen only for a closed app: in
+  `host/appbox-update` (apps in `guarded_apps`), or in `scripts/appbox-launch`
+  right before the app starts, which always starts the app in the end.
 - **Do not test `host/appbox-update` against a real `apps` box** while Signal
   or Claude is open. Use the throwaway ini method in
   [docs/working-on-the-repo.md](docs/working-on-the-repo.md#testing-changes-to-the-update-script-safely).
@@ -66,7 +69,7 @@ running them first saves a round trip.
 ```sh
 # Shell scripts: shellcheck, in a container so nothing is installed on the host
 podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable \
-    host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync
+    host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers
 
 # Unit tests for the shell scripts (bats-core)
 bats tests/unit
@@ -76,7 +79,8 @@ node --test scripts/tests .claude/hooks/tests
 ```
 
 If you changed the image (`ContainerFiles/`, `scripts/appbox.sh`,
-`scripts/claude-desktop-sync`, `packages/`), also build it. The end-to-end
+`scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+`scripts/appbox-make-launchers`, `packages/`), also build it. The end-to-end
 check in `tests/e2e/` builds the image and checks what ends up in it; a plain
 local build is
 `podman build -f ContainerFiles/appbox -t localhost/appbox:test .`.

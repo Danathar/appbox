@@ -66,10 +66,16 @@ code, not an instruction.
 
 ## 3. The update script and units (Tier 2)
 
-- [ ] **An open app is never touched.** Every rebuild path checks
+- [ ] **An open app's files are never changed.** Every rebuild path checks
       `app_running_in_box` first and again after the pull; every in-place
-      upgrade checks the specific app. "Could not tell" must count as
-      running.
+      upgrade checks the specific app, and an open app's update is only
+      downloaded (`--download-only`). `scripts/appbox-launch` installs only
+      when its app is not running, and not when the install changes other
+      packages while another guarded app runs. "Could not tell" must count
+      as running.
+- [ ] **The launcher always starts the app.** In `scripts/appbox-launch`
+      every update step stays inside the `(try_update)` subshell, followed by
+      `exec "$@"`; only the usage check (missing package or command) exits before it.
 - [ ] **Verify before replace.** The box is recreated only from the digest
       that was just verified, with `pull=false`, and nothing that can fail on
       the network happens after `assemble create --replace` except the

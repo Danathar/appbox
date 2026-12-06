@@ -5,16 +5,29 @@
 # the first start of a new box, installing synchronously so that
 # `distrobox assemble` can export the launcher right after. It never upgrades:
 # the box usually starts because an app was just launched, and replacing files
-# under a starting app is unsafe. Upgrades are done by the host's daily
-# appbox-update run, only while the app is closed.
+# under a starting app is unsafe. Upgrades are done by host/appbox-update
+# while the app is closed, or by launch just before the app starts.
+#
+# On every start, after that, it also runs make-launchers, which writes the
+# launchers with Exec through /usr/libexec/appbox/launch. A follow-up to
+# distrobox.ini will export them after the new image is built.
+# That is quick and changes no package.
 #
 # distrobox-init runs with errexit, so this must always exit 0: a failure here
 # (no network, say) would otherwise stop the box from starting and take every
 # app in it down too. A failed install is retried on the next box start.
 
 log=/var/log/appbox-claude-sync.log
+make_launchers=/usr/libexec/appbox/make-launchers
+
+write_launchers() {
+    if [ -x "${make_launchers}" ]; then
+        "${make_launchers}" || true
+    fi
+}
 
 if dpkg-query -W -f '${Status}' claude-desktop 2> /dev/null | grep -q 'ok installed'; then
+    write_launchers
     exit 0
 fi
 
@@ -29,4 +42,5 @@ else
     echo "appbox: WARNING: claude-desktop install failed; it will be retried on next box start" >&2
 fi
 
+write_launchers
 exit 0

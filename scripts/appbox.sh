@@ -61,6 +61,12 @@ echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive
     > /etc/apt/sources.list.d/claude-desktop.list
 
 install -D -m 0755 "${here}/claude-desktop-sync" /usr/libexec/appbox/claude-desktop-sync
+install -D -m 0755 "${here}/appbox-launch" /usr/libexec/appbox/launch
+install -D -m 0755 "${here}/appbox-make-launchers" /usr/libexec/appbox/make-launchers
+# Where host/appbox-update publishes staged downloads for the launcher.
+# Downloads are staged in /var/cache/appbox/downloads. This is not apt's own
+# archive directory, which the base image's docker-clean hook empties.
+install -d -m 0755 /var/cache/appbox/archives/partial
 
 apt-get update
 apt-get -y upgrade

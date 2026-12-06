@@ -6,9 +6,9 @@ first, what to do, and how to stop the automation.
 **Two facts shape everything here.** Agent pull requests merge once the
 required check `test` passes, on every tier, with no human reading them
 ([risk tiers](risk-tiers.md)). And `main` is live: every enrolled machine
-fast-forwards to it and runs `host/appbox-update` from it on its next timer
-run. So a bad merge is on the machines by the next morning, and the brakes
-below are the way to stop one before it lands.
+fast-forwards to it and runs `host/appbox-update` from it within about an
+hour while awake, or after waking, once the new timer is loaded. A bad merge
+quickly reaches machines, so use the brakes below before it lands.
 
 **Safety rule.** Nothing in this runbook, and no agent, runs
 `host/appbox-update` against the real `apps` box to "see what happens"
@@ -175,7 +175,8 @@ From [working-on-the-repo.md](working-on-the-repo.md#undoing-a-bad-change):
   point `image=` at an older dated tag (`ghcr.io/danathar/appbox:YYYYMMDD`)
   in that machine's ini, quit the apps, and run `host/appbox-update --force`.
 - **Bad app version:** an older image does not pin Signal or Claude, because
-  the daily run upgrades them in place. Hold one back in the box with
+  the daily check upgrades closed apps, and the new launcher can install a
+  downloaded update at app start once exported. Hold one back in the box with
   `sudo apt-get install --allow-downgrades <pkg>=<version>` then
   `sudo apt-mark hold <pkg>`; the hold lasts until the next rebuild. Signal
   cannot go below the version that last wrote its database.
@@ -252,7 +253,9 @@ days. Check with `gh workflow list -R Danathar/appbox --all`, re-enable with
 `gh workflow enable <file>.yml -R Danathar/appbox`, and start one by hand
 with `gh workflow run <file>.yml -R Danathar/appbox`.
 
-The machines' own timer is separate: `appbox-update.timer` fires daily at
-04:30 with up to 15 minutes of random delay and `Persistent=true`, so a
-laptop that was asleep runs it when it wakes. Check on the machine with
+The machines' own timer is separate: `appbox-update.timer` fires every 15
+minutes with up to 2 minutes of random delay and `Persistent=true`, so a
+laptop that was asleep runs it when it wakes. The app check runs at most
+once every 20 hours. The new timer schedule requires a daemon-reload on each
+machine. Check on the machine with
 `systemctl --user list-timers appbox-update.timer`.

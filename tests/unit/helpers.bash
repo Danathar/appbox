@@ -50,8 +50,8 @@ setup_sandbox() {
 
   # Real tools the scripts (and the stubs) need besides the stubbed ones.
   local tool path
-  for tool in bash cat cp sed head tr cut awk date seq mkdir touch rm mktemp \
-    basename dirname readlink ln ls; do
+  for tool in bash cat cp sed head tr cut awk date seq mkdir touch rm mktemp grep \
+    basename dirname readlink ln ls flock; do
     path=$(command -v "$tool") || {
       echo "test host lacks $tool" >&2
       return 1
@@ -68,7 +68,7 @@ setup_sandbox() {
   export STUB_HOSTNAME="testbox"
   export STUB_BOX_EXISTS=1 STUB_BOX_PID="$$" STUB_APP_PID="$$" STUB_OTHER_PID="$NO_SUCH_PID"
   export STUB_RUNNING="" STUB_RUNNING_ELSEWHERE=""
-  unset STUB_RUNNING_AFTER_PULL
+  unset STUB_RUNNING_AFTER_PULL STUB_RUNNING_AFTER_SLEEP STUB_INSTALLED_AFTER_SLEEP
   export STUB_BOX_ID="0123456789abcdef0123456789abcdef"
   export STUB_DIGEST="sha256:1111111111111111111111111111111111111111111111111111111111111111"
   export STUB_GIT_PULL=current
@@ -211,13 +211,21 @@ esac
 S
   # pgrep -x 'name1|name2': prints a pid for each named app that is running.
   # Apps in STUB_RUNNING_AFTER_PULL (when set) replace STUB_RUNNING once the
-  # podman stub has seen a pull, to fake an app opened during the pull.
+  # podman stub has seen a pull, to fake an app opened during the pull, and
+  # those in STUB_RUNNING_AFTER_SLEEP once the sleep stub has run, to fake an
+  # app opened while a closed app's install waited for the lock.
   cat >"$STUBS/pgrep" <<'S'
 #!/usr/bin/env bash
 echo "pgrep $*" >>"$STUB_CALLS"
 running="$STUB_RUNNING"
 if [ -f "$STUB_STATE/pulled" ] && [ -n "${STUB_RUNNING_AFTER_PULL+x}" ]; then
   running="$STUB_RUNNING_AFTER_PULL"
+fi
+if [ -f "$STUB_STATE/slept" ] && [ -n "${STUB_RUNNING_AFTER_SLEEP+x}" ]; then
+  running="$STUB_RUNNING_AFTER_SLEEP"
+fi
+if [ -f "$STUB_STATE/launcher-started" ]; then
+  running="${STUB_RUNNING_AFTER_LAUNCH:-}"
 fi
 found=1
 IFS='|' read -ra names <<<"${*: -1}"
@@ -269,10 +277,22 @@ case "$1" in
         printf '%s:\n  Installed: %s\n  Candidate: %s\n  Version table:\n' "$pkg" "$inst" "$cand"
         ;;
       env)
-        # env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade PKG
-        [ "${STUB_APT_INSTALL_EXIT:-0}" = 0 ] || exit "$STUB_APT_INSTALL_EXIT"
-        cat "$STUB_STATE/candidate/$pkg" >"$STUB_STATE/installed/$pkg"
+        case " $* " in
+          *" --download-only "*)
+            # A download for the next start: nothing is installed.
+            # STUB_APT_DOWNLOAD_EXIT fakes a failed download.
+            [ "${STUB_APT_DOWNLOAD_EXIT:-0}" = 0 ] || exit "$STUB_APT_DOWNLOAD_EXIT"
+            mkdir -p "$STUB_STATE/downloaded"
+            cat "$STUB_STATE/candidate/$pkg" >"$STUB_STATE/downloaded/$pkg"
+            ;;
+          *)
+            # env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade PKG
+            [ "${STUB_APT_INSTALL_EXIT:-0}" = 0 ] || exit "$STUB_APT_INSTALL_EXIT"
+            cat "$STUB_STATE/candidate/$pkg" >"$STUB_STATE/installed/$pkg"
+            ;;
+        esac
         ;;
+      mkdir) ;; # mkdir -p /var/cache/appbox/archives/partial
       /usr/libexec/appbox/claude-desktop-sync) ;;
       sh) ;; # sh -c "<init_hooks value>"
       distrobox-export)
@@ -326,9 +346,16 @@ if [ "$n" -le "${STUB_NET_DOWN_FOR:-0}" ]; then
 fi
 printf '401'
 S
+  # STUB_INSTALLED_AFTER_SLEEP="PKG VERSION" installs PKG at VERSION when the
+  # sleep stub runs, to fake a launcher that installed it during the wait.
   cat >"$STUBS/sleep" <<'S'
 #!/usr/bin/env bash
 echo "sleep $*" >>"$STUB_CALLS"
+: >"$STUB_STATE/slept"
+if [ -n "${STUB_INSTALLED_AFTER_SLEEP:-}" ]; then
+  read -r pkg version <<<"$STUB_INSTALLED_AFTER_SLEEP"
+  echo "$version" >"$STUB_STATE/installed/$pkg"
+fi
 S
   # Plasma's icon and application caches, refreshed after a rebuild.
   # STUB_DESKTOP_FAIL=1 makes both fail, as with no session bus.
@@ -359,6 +386,10 @@ notify_entry_installed() {
   mkdir -p "$HOME/.local/share/applications"
   cp "$REPO/host/appbox.desktop" "$HOME/.local/share/applications/appbox.desktop"
 }
+
+# app_check_due: forget the last app check, so the next run checks apps again
+# (as it would 20 hours later).
+app_check_due() { rm -f "$HOME/.local/state/appbox/last-app-check"; }
 
 # box_age_days N: the box was created N days (and an hour) ago.
 box_age_days() {

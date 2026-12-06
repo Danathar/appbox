@@ -24,7 +24,8 @@ and an agent never removes it.
 | 2, machines and image | `host/`, `hosts/`, `distrobox.ini`, image files, build workflow, Bash guard and settings | Change them when the task needs it, in a PR of their own that states its machine impact. | Reviewer-agent review, tests that cover the change, and a correct machine impact: what reaches machines and when, daemon-reload, image-before-ini order. |
 
 Image files are `ContainerFiles/`, `scripts/appbox.sh`,
-`scripts/claude-desktop-sync`, `packages/`, `keys/` and `cosign.pub`. The build
+`scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+`scripts/appbox-make-launchers`, `packages/`, `keys/` and `cosign.pub`. The build
 workflow is `.github/workflows/build-appbox.yml`. The Bash guard and settings
 are `.claude/settings.json` and `.claude/hooks/**`: they are the boundary
 this page describes, so a change that loosens them gets Tier 2 scrutiny even

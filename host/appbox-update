@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
-# Keep the appbox distrobox and its apps current, without ever touching an app
-# that is open.
+# Keep the appbox distrobox and its apps current, without ever changing the
+# files of an app that is open.
 #
-# Run daily by appbox-update.timer, which on a laptop usually means right
-# after the lid opens. Each run:
+# Run every 15 minutes by appbox-update.timer (and right after a laptop
+# wakes). Each run:
 #   - Rebuilds the box from the latest signed image once it is at least
 #     APPBOX_MAX_AGE_DAYS old, unless a guarded app is running in it. A
-#     skipped rebuild is retried the next day; you get a notification the
-#     first time one is skipped, and on every skipped run once the box is
-#     twice that age.
-#   - Otherwise (box not due yet, or the rebuild was skipped), upgrades each
-#     guarded app in place inside the box, but only if that app is closed. An
-#     open app with an update gets a notification asking you to quit it,
-#     once per new version.
+#     skipped rebuild is retried on the next run, so it happens within about
+#     15 minutes of the apps being closed. You get a notification the first
+#     time one is skipped, and once a day once the box is twice that age.
+#   - Otherwise (box not due yet, or the rebuild was skipped), once a day,
+#     checks each guarded app for an update. A closed app is upgraded in
+#     place. For an open app the update is staged in /var/cache/appbox/downloads
+#     and linked into /var/cache/appbox/archives in the box. Once exported,
+#     the new launcher installs it on the next start; until then the daily
+#     check installs it after the app is closed.
 #
 # Each run first fast-forwards the repo checkout this script lives in, so
 # changes pushed to the repo (this script, distrobox.ini, hosts/*.env) reach
-# every machine on its next run. Per-machine settings come from
+# every machine within about an hour. Per-machine settings come from
 # hosts/<short hostname>.env in the repo; see hosts/example.env.
 #
-# Usage: appbox-update [--force]        --force ignores the age check, not the
-#                                       running-app check
+# Usage: appbox-update [--force]        --force skips the age check, the
+#                                       app and self-update waits, and retry
+#                                       back-off, not the running-app check
 #        appbox-update --show-config    print the effective settings and exit
 set -euo pipefail
 
@@ -33,6 +36,43 @@ repo_dir="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 host="$(hostname -s)"
 host_env="${repo_dir}/hosts/${host}.env"
 state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/appbox"
+
+# Completed downloads are staged in download_dir and linked here, inside the
+# box, for the launcher to install on the next start. Not apt's own archive directory: the
+# base image's docker-clean apt hook empties that after every dpkg run and
+# every `apt-get update`. Created by scripts/appbox.sh; made here too for a
+# box from an older image.
+launch_cache=/var/cache/appbox/archives
+# apt locks its archive directory throughout a download. Stage separately so
+# a background download never takes the launcher's install archive lock.
+download_dir=/var/cache/appbox/downloads
+# Held while installing or replacing the box. The launcher takes the same
+# lock (the box shares $HOME) before it starts an app.
+apt_lock="${state_dir}/launch.lock"
+
+# Pacing. The timer runs every 15 minutes, so that the rebuild runs soon after
+# the apps are closed. The rest runs less often; --force skips these waits.
+app_check_hours=20  # the app check (apt-get update in the box)
+self_update_hours=1 # fast-forwarding this checkout
+retry_hours=1       # after a failed rebuild or app check (offline, apt errors)
+self_update_stamp="${state_dir}/last-self-update"
+rebuild_attempt="${state_dir}/rebuild-attempt"
+app_check_attempt="${state_dir}/app-check-attempt"
+app_check_stamp="${state_dir}/last-app-check"
+
+# hours_since FILE sets hours to the whole hours since the time saved in a
+# stamp file (a large number if there is none); stamp FILE saves now in one,
+# best effort.
+hours=0
+hours_since() {
+    local saved=""
+    read -r saved 2> /dev/null < "$1" || true
+    case "${saved}" in '' | *[!0-9]*) saved=0 ;; esac
+    hours=$((($(date +%s) - saved) / 3600))
+}
+stamp() {
+    { mkdir -p "${state_dir}" && date +%s > "$1"; } 2> /dev/null || true
+}
 
 # Read KEY=VALUE settings for this machine. Only known keys are accepted, and
 # a variable already set in the environment (e.g. a systemd drop-in) wins.
@@ -68,9 +108,12 @@ wait_for_remote() {
 
 # Fast-forward the checkout, then re-run the (possibly new) script once. A
 # failed pull (offline, local edits, diverged branch) is not fatal: the run
-# continues with what is checked out.
+# continues with what is checked out. At most once an hour (each attempt
+# counts, so an offline laptop does not wait for the remote every 15 minutes).
 if [ "${APPBOX_SELF_UPDATE:-1}" = "1" ] && [ -z "${APPBOX_REEXECED:-}" ] &&
-    [ "${1:-}" != "--show-config" ]; then
+    [ "${1:-}" != "--show-config" ] &&
+    { [ "${1:-}" = "--force" ] || { hours_since "${self_update_stamp}" && [ "${hours}" -ge "${self_update_hours}" ]; }; }; then
+    stamp "${self_update_stamp}"
     wait_for_remote
     before="$(git -C "${repo_dir}" rev-parse HEAD)"
     if GIT_TERMINAL_PROMPT=0 timeout 60 git -C "${repo_dir}" pull --ff-only --quiet; then
@@ -200,6 +243,20 @@ in_box() {
     distrobox enter "${box}" -- "$@" < /dev/null
 }
 
+# Remove the downloads in the box's cache at or below the installed version;
+# a download for a version not installed yet (the other app's pending update)
+# stays.
+# The same rule as clean_cache in scripts/appbox-launch: apt names the files
+# NAME_VERSION_ARCH.deb, with an epoch's ":" written as "%3a".
+# shellcheck disable=SC2016 # expanded by the sh in the box, not here
+clean_cache_sh='for f in "$1"/*.deb; do [ -e "$f" ] || continue; b=$(basename "$f" .deb); n=${b%%_*}; v=${b#*_}; v=$(echo "${v%_*}" | sed "s/%3a/:/g"); i=$(dpkg-query -W -f "\${Version}" "$n" 2>/dev/null) && dpkg --compare-versions "$v" le "$i" && rm -f "$f"; done; exit 0'
+
+# Publish only completed archives, on the same filesystem, without taking
+# apt's install-cache lock. Hard links keep a launch's files intact even if
+# the staging cache is cleaned during its install.
+# shellcheck disable=SC2016 # expanded by the sh in the box
+publish_downloads_sh='for f in "$1"/*.deb; do [ -e "$f" ] || continue; t="$2/${f##*/}"; [ "$f" -ef "$t" ] || ln -f "$f" "$t" || exit 1; done'
+
 # Print "<name> (pid N)" and succeed if any of the given apps (default: all
 # guarded apps) is running in the box.
 #
@@ -244,11 +301,16 @@ nudge_skipped_rebuild() {
     local running="$1" marker
     marker="${state_dir}/nudged-$(podman inspect -f '{{.Id}}' "${box}" | cut -c1-12)"
     if [ "${age_days}" -ge $((max_age_days * 2)) ]; then
-        notify "apps box is ${age_days} days old" \
-            "Quit $(app_names) (tray > Quit), then run: systemctl --user start appbox-update"
+        # The timer runs every 15 minutes: say it once a day, not every run.
+        marker="${marker}-$(date +%F)"
+        if [ ! -e "${marker}" ]; then
+            notify "apps box is ${age_days} days old" \
+                "It updates by itself within about 15 minutes after $(app_names) are closed (tray > Quit)."
+            touch "${marker}"
+        fi
     elif [ ! -e "${marker}" ]; then
         notify "Weekly apps update is waiting" \
-            "It runs once $(app_names) are closed (tray > Quit): on the next daily check, or right away with: systemctl --user start appbox-update"
+            "It runs by itself within about 15 minutes after $(app_names) are closed (tray > Quit)."
         touch "${marker}"
     fi
     echo "Skipping rebuild: ${running} is running in '${box}'. Will retry next run."
@@ -299,26 +361,38 @@ rebuild_box() {
 
     old_image="$(podman inspect -f '{{.Image}}' "${box}")"
 
+    # A launcher may still be installing, before its app process appears.
+    exec 8>> "${apt_lock}"
+    if ! flock -w 600 8; then
+        exec 8>&-
+        echo "Skipping rebuild: could not get ${apt_lock}"
+        rebuild_skipped=1
+        return 0
+    fi
+    # Give a launch that just released the lock time to start its app.
+    sleep 2 8>&-
     # Check again: the pull can take a while.
-    if running="$(app_running_in_box)"; then
+    if running="$(app_running_in_box 8>&-)"; then
         echo "Skipping rebuild: ${running} started in '${box}' during the pull."
+        exec 8>&-
         rebuild_skipped=1
         return 0
     fi
 
-    tmp_ini="$(mktemp --suffix .ini)"
+    tmp_ini="$(mktemp --suffix .ini 8>&-)"
     trap 'rm -f "${tmp_ini}"' EXIT
-    sed -e "s|^image=.*|image=${pinned}|" -e 's|^pull=.*|pull=false|' "${ini}" > "${tmp_ini}"
+    sed -e "s|^image=.*|image=${pinned}|" -e 's|^pull=.*|pull=false|' "${ini}" > "${tmp_ini}" 8>&-
 
-    notify "Updating the apps box" "$(app_names) will be back in a minute or two."
+    notify "Updating the apps box" "$(app_names 8>&-) will be back in a minute or two." 8>&-
     echo "Rebuilding '${box}' from ${pinned} (was ${age_days} day(s) old)"
     # The old box is deleted first, so a failure here can leave no box at all.
     # (distrobox is an external command: testing it leaves errexit alone.)
-    if ! distrobox assemble create --replace --file "${tmp_ini}"; then
+    if ! distrobox assemble create --replace --file "${tmp_ini}" 8>&-; then
         notify -u critical "apps box rebuild failed" \
-            "The old box may be gone. See: journalctl --user -u appbox-update. If it is gone, recreate it with: distrobox assemble create --file ${ini}"
+            "The old box may be gone. See: journalctl --user -u appbox-update. If it is gone, recreate it with: distrobox assemble create --file ${ini}" 8>&-
         exit 1
     fi
+    exec 8>&-
     rm -f "${state_dir}"/nudged-* "${state_dir}"/offered-*
 
     # If an install failed during init (flaky network), its launcher was not
@@ -346,12 +420,81 @@ rebuild_box() {
     notify "apps box updated" "$(app_names) are ready."
 }
 
-# Upgrade each guarded app inside the box, but only while it is closed. An
-# open app with an update gets one notification per new version.
+# Succeed if the exported launcher of the given app runs it through
+# /usr/libexec/appbox/launch, which installs a downloaded update on start.
+# A box exported from the vendor's launchers (an older distrobox.ini, or a
+# make-launchers that fell back to plain copies) does not, and then a
+# download waits for the daily check after the app is closed.
+launches_through_launch() {
+    grep -qs -- "/usr/libexec/appbox/launch $1 -- " \
+        "${XDG_DATA_HOME:-${HOME}/.local/share}/applications/${box}-"*.desktop
+}
+
+# Say once per version that an open app's update is downloaded.
+offer_update() {
+    local pkg="$1" candidate="$2" label marker
+    label="$(app_label "${pkg}")"
+    marker="${state_dir}/offered-${pkg}-${candidate}"
+    [ -e "${marker}" ] && return 0
+    if launches_through_launch "${pkg}"; then
+        notify "${label} ${candidate} is ready" \
+            "It installs the next time ${label} starts: quit it (tray > Quit) and open it again. If it does not, it installs within a day after $(app_names) are closed (log: ~/.local/state/appbox/launch.log)."
+    else
+        notify "${label} ${candidate} is ready" \
+            "It installs on the daily check after ${label} is closed (tray > Quit)."
+    fi
+    touch "${marker}"
+}
+
+# Install a closed app's downloaded update, holding the lock the launcher
+# takes before it starts an app, and checking again under it that the app is
+# still closed: so the app is never started while it is being installed.
+# Every command run under the lock gets its descriptor closed (8>&-), so
+# nothing started here (podman's conmon, a package's daemon) keeps holding it.
+install_closed_app() {
+    local pkg="$1" installed="$2" candidate="$3" running
+    exec 8>> "${apt_lock}"
+    if ! flock -w 600 8; then
+        exec 8>&-
+        echo "Could not get ${apt_lock}; ${pkg} ${candidate} waits for the next check" >&2
+        return 0
+    fi
+    # The launcher starts its app right after it lets go of the lock; give a
+    # click that just let go time for the app to show up.
+    sleep 2
+    # A launch that held the lock first may have installed this version
+    # already; then there is nothing to install or to offer.
+    # shellcheck disable=SC2016 # ${Version} is a dpkg-query field, not a shell variable
+    if [ "$(in_box dpkg-query -W -f '${Version}' "${pkg}" 2> /dev/null 8>&-)" = "${candidate}" ]; then
+        echo "${pkg} ${candidate} was installed meanwhile (by its launcher)"
+        exec 8>&-
+        rm -f "${state_dir}/offered-${pkg}-"*
+        return 0
+    fi
+    if running="$(app_running_in_box "${pkg}" 8>&-)"; then
+        echo "${running} started meanwhile; ${pkg} ${candidate} waits for the next start"
+        exec 8>&-
+        offer_update "${pkg}" "${candidate}"
+        return 0
+    fi
+    echo "Upgrading ${pkg} ${installed} -> ${candidate}"
+    in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
+        -o "Dir::Cache::archives=${launch_cache}" --no-download install --only-upgrade "${pkg}" 8>&-
+    in_box sudo sh -c "${clean_cache_sh}" sh "${launch_cache}" 8>&-
+    exec 8>&-
+    rm -f "${state_dir}/offered-${pkg}-"*
+}
+
+# Upgrade each guarded app inside the box while it is closed. For an open app,
+# only download the update, for its launcher to install on the next start,
+# and say so once per new version.
+download_failed=0
 upgrade_apps_in_place() {
-    local pkg installed candidate running marker label
+    local pkg installed candidate running
     echo "Checking for app updates in '${box}'"
     in_box sudo apt-get -qq -o Acquire::Retries=2 update
+    in_box sudo mkdir -p "${launch_cache}/partial" "${download_dir}/partial"
+    in_box sudo sh -c "${clean_cache_sh}" sh "${download_dir}"
     for pkg in ${guarded_apps}; do
         # shellcheck disable=SC2016 # ${Version} is a dpkg-query field, not a shell variable
         installed="$(in_box dpkg-query -W -f '${Version}' "${pkg}" 2> /dev/null)" || continue
@@ -360,19 +503,22 @@ upgrade_apps_in_place() {
             echo "${pkg} ${installed} is up to date"
             continue
         fi
-        label="$(app_label "${pkg}")"
+        # Download without launch.lock, into a separate apt archive directory,
+        # so even a slow download cannot block a launch-time install. Remember
+        # failures for the one-hour retry, but still check the other app.
+        if ! in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
+            -o "Dir::Cache::archives=${download_dir}" \
+            install --only-upgrade --download-only "${pkg}"; then
+            echo "Downloading ${pkg} ${candidate} failed; retrying in ${retry_hours} hour(s)" >&2
+            download_failed=1
+            continue
+        fi
+        in_box sudo sh -c "${publish_downloads_sh}" sh "${download_dir}" "${launch_cache}"
         if running="$(app_running_in_box "${pkg}")"; then
-            echo "${pkg} ${candidate} is available, but ${running} is running; leaving ${installed}"
-            marker="${state_dir}/offered-${pkg}-${candidate}"
-            if [ ! -e "${marker}" ]; then
-                notify "${label} ${candidate} is ready" \
-                    "Quit ${label} (tray > Quit) to install it: it installs on the next daily check, or right away with: systemctl --user start appbox-update"
-                touch "${marker}"
-            fi
+            echo "${pkg} ${candidate} is downloaded, but ${running} is running; it waits for the next start"
+            offer_update "${pkg}" "${candidate}"
         else
-            echo "Upgrading ${pkg} ${installed} -> ${candidate}"
-            in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade "${pkg}"
-            rm -f "${state_dir}/offered-${pkg}-"*
+            install_closed_app "${pkg}" "${installed}" "${candidate}"
         fi
     done
 }
@@ -388,18 +534,56 @@ install_notify_entry
 created="$(podman inspect -f '{{.Created.Unix}}' "${box}")"
 age_days=$((($(date +%s) - created) / 86400))
 
+# Succeed, and say so, if the last rebuild attempt failed less than
+# retry_hours ago. The attempt file is removed when a rebuild finishes, so it
+# is only still there if that attempt failed. --force does not wait.
+rebuild_failed_recently() {
+    [ "${force}" -ne 1 ] || return 1
+    hours_since "${rebuild_attempt}"
+    [ "${hours}" -lt "${retry_hours}" ] || return 1
+    echo "The last rebuild attempt failed less than ${retry_hours} hour(s) ago; trying again later."
+}
+
 if [ "${force}" -eq 1 ] || [ "${age_days}" -ge "${max_age_days}" ]; then
     if running="$(app_running_in_box)"; then
         nudge_skipped_rebuild "${running}"
-    else
+    elif ! rebuild_failed_recently; then
+        stamp "${rebuild_attempt}"
         wait_for_network
         rebuild_box
+        rm -f "${rebuild_attempt}"
         # A fresh box already has the latest apps, so stop here.
-        [ "${rebuild_skipped}" -eq 1 ] || exit 0
+        if [ "${rebuild_skipped}" -ne 1 ]; then
+            rm -f "${app_check_attempt}"
+            stamp "${app_check_stamp}"
+            exit 0
+        fi
     fi
 else
     echo "Box '${box}' is ${age_days} day(s) old; rebuild due at ${max_age_days}."
 fi
 
+# Once a day is enough for the app check; the 15-minute runs are for the
+# rebuild. --force checks now.
+hours_since "${app_check_stamp}"
+if [ "${force}" -ne 1 ] && [ "${hours}" -lt "${app_check_hours}" ]; then
+    echo "Apps were checked for updates ${hours} hour(s) ago; next check after ${app_check_hours}."
+    exit 0
+fi
+hours_since "${app_check_attempt}"
+if [ "${force}" -ne 1 ] && [ "${hours}" -lt "${retry_hours}" ]; then
+    echo "The last app check failed less than ${retry_hours} hour(s) ago; trying again later."
+    exit 0
+fi
+
+stamp "${app_check_attempt}"
 wait_for_network
 upgrade_apps_in_place
+# Keep the attempt stamp after any failed download, for the one-hour retry.
+if [ "${download_failed}" -eq 0 ]; then
+    stamp "${app_check_stamp}"
+    rm -f "${app_check_attempt}"
+else
+    # A forced check may have started while an earlier success was recent.
+    rm -f "${app_check_stamp}"
+fi

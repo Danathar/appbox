@@ -18,15 +18,19 @@ Two halves that ship from the same repository:
    Desktop is proprietary, so the public image carries only Anthropic's apt
    key and source; an init hook (`scripts/claude-desktop-sync`) installs the
    package the first time a new box starts.
-2. **The host side**, `host/appbox-update`: a script run daily by a systemd
-   user timer on each enrolled machine. It fast-forwards its own checkout of
-   this repo, rebuilds the `apps` box from the latest verified image once it
-   is 7 days old, and otherwise upgrades Signal and Claude in place inside
-   the box. **An app that is open is never touched**: no rebuild, no upgrade.
+2. **The host side**, `host/appbox-update`: a script run every 15 minutes by
+   a systemd user timer on each enrolled machine. It fast-forwards its own
+   checkout of this repo, rebuilds the `apps` box from the latest verified
+   image once it is 7 days old and no guarded app is open, and once a day
+   upgrades Signal and Claude in place inside the box. **An open app's files
+   are never changed**: no rebuild, no upgrade. For an open app the update is
+   only downloaded. Once the generated launchers are exported in a follow-up,
+   `/usr/libexec/appbox/launch` installs it before the next start; until then,
+   the daily check installs it after the app is closed.
 
 **`main` is live.** Every enrolled machine pulls `main` on its next timer run
-(nightly, or when a laptop wakes) and runs what it finds. There is no staging
-step. A merge to `main` is a deploy to every machine. That is the reason for
+(within about an hour while awake, or when a laptop wakes) and runs what it
+finds, once the new timer is loaded. There is no staging step. A merge to `main` is a deploy to every machine. That is the reason for
 most of the rules below. [docs/working-on-the-repo.md](docs/working-on-the-repo.md)
 explains what each kind of change deploys and when; read it before changing
 anything that machines run.
@@ -39,7 +43,9 @@ Licence: GPL-3.0-only (parts from the boxkit template also Apache-2.0; see READM
 | ----------------------------- | ----------------------------------------------------------------------------------------- |
 | `ContainerFiles/appbox`       | Image definition; the `FROM` line and the `UBUNTU_VERSION` guard.                         |
 | `scripts/appbox.sh`           | Build-time setup inside the image: apt repos, pinned vendor keys, Signal, baked packages. |
-| `scripts/claude-desktop-sync` | Box-start init hook: installs Claude Desktop if missing. Install only, always exits 0.    |
+| `scripts/claude-desktop-sync` | Box-start init hook: installs Claude Desktop if missing, then runs make-launchers. Install only, always exits 0. |
+| `scripts/appbox-launch`       | `/usr/libexec/appbox/launch`: the apps' launchers run it; installs a downloaded update, then always starts the app. |
+| `scripts/appbox-make-launchers` | `/usr/libexec/appbox/make-launchers`: writes the exported launchers (Exec through launch). Always exits 0. |
 | `packages/appbox.packages`    | Extra Ubuntu packages baked into the image, one per line.                                 |
 | `keys/`, `cosign.pub`         | ublue's public key (CI refuses an unsigned base) and appbox's own signing public key.     |
 | `distrobox.ini`               | The shared `apps` box definition (GPU-neutral), including `exported_apps`.                |
@@ -63,11 +69,26 @@ that would break a real machine.
   proprietary app gets its vendor repo in the image and is installed at box
   start from an install-only init hook, like `scripts/claude-desktop-sync`.
   Signal (AGPL-3.0) may be baked in; Claude Desktop may not.
-- **An open app is never touched.** Init hooks install only and never
-  upgrade, because a box usually starts because an app was just clicked.
-  Upgrades happen only in `host/appbox-update`, only for closed apps listed in
-  `guarded_apps`. Closing a window leaves Signal and Claude running in the
-  tray, which still counts as open.
+- **An open app's files are never changed.** No rebuild while a guarded app
+  is open. Upgrades happen only for a closed app, in two places:
+  `host/appbox-update` (apps listed in `guarded_apps`), and
+  `scripts/appbox-launch` right before the app it starts, never while that
+  app runs and never changing other packages while another guarded app runs.
+  While an app is open, `host/appbox-update` may only download its update, to
+  `/var/cache/appbox/downloads`, then publish it to `/var/cache/appbox/archives`.
+  Init hooks install only and never upgrade,
+  because a box usually starts because an app was just clicked. Closing a
+  window leaves Signal and Claude running in the tray, which still counts as
+  open.
+- **The launcher always starts the app.** `scripts/appbox-launch` does every
+  update step in a subshell and then `exec`s the app whatever happened, and
+  `scripts/appbox-make-launchers` falls back to a plain copy of the vendor's
+  launcher. A bug there must cost an update, never the app. The one wait: while
+  an install holds the shared lock (`~/.local/state/appbox/launch.lock`), the
+  launcher waits for it with no time limit, because starting then could run
+  the app on half-replaced files. The lock is let go when its holder exits, and
+  every command run under it closes the descriptor, so only a live install
+  keeps the app waiting.
 - **Init hooks always exit 0.** `distrobox-init` runs with `errexit`, so a
   failing hook keeps the box, and every app in it, from starting.
 - **Never run `host/appbox-update` or `host/install` on a real machine.** The
@@ -122,7 +143,8 @@ is in [docs/agent-boundaries.md](docs/agent-boundaries.md).
   checks, and tests for any tooling change.
 - **Tier 2:** anything machines run or the image contains: `host/`,
   `hosts/`, `distrobox.ini`, `ContainerFiles/`, `scripts/appbox.sh`,
-  `scripts/claude-desktop-sync`, `packages/`, `keys/`, `cosign.pub`,
+  `scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+  `scripts/appbox-make-launchers`, `packages/`, `keys/`, `cosign.pub`,
   `.github/workflows/build-appbox.yml`, and the agent boundary itself,
   `.claude/settings.json` and `.claude/hooks/**`. Highest scrutiny: the
   reviewer agent reviews it, tests cover the change, and the PR states its
@@ -143,10 +165,10 @@ checks; its aggregate job `test` is the required status check.
 
 ```sh
 # Shell lint (config in .shellcheckrc)
-shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync
+shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers
 # or, without a local shellcheck:
 podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable \
-    host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync
+    host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers
 
 bats tests/unit                                  # unit tests, stubbed commands only
 node --test scripts/tests .claude/hooks/tests    # node tooling and the guard hook
@@ -192,8 +214,11 @@ the command the way the shell would (through `env`, `timeout`, `bash -c`,
 absolute paths, wrappers and nesting) and refuses:
 
 - running `host/appbox-update` (except `--show-config`), `host/install`,
-  `scripts/appbox.sh` or `scripts/claude-desktop-sync` (the first two are
-  allowed in an owner session, below);
+  `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `scripts/appbox-launch` or
+  `scripts/appbox-make-launchers`, the last two also by their installed paths under
+  `/usr/libexec/appbox`, and as `./launch` or `bash launch` (likewise
+  `make-launchers`) from any directory (`host/appbox-update` and `host/install` are allowed
+  in an owner session, below);
 - `distrobox rm`, `stop`, `upgrade`, `assemble rm`, and `assemble create`
   without `--dry-run` (the repo's ini sets `replace=true`, so it deletes the
   existing box first); removing, stopping or killing the `apps` box or a

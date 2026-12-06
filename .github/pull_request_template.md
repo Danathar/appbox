@@ -8,7 +8,7 @@
 
 - [ ] Tier 0: docs, tests, `.claude/memory/`, `docs/reflections/`
 - [ ] Tier 1: CI and tooling (`.github/workflows/` other than the build, `scripts/*.mjs`, `policies/`, `.claude/` config)
-- [ ] Tier 2: `host/`, `hosts/`, `distrobox.ini`, `ContainerFiles/`, `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `packages/`, `keys/`, `cosign.pub`, `.github/workflows/build-appbox.yml`, `.claude/settings.json`, `.claude/hooks/`
+- [ ] Tier 2: `host/`, `hosts/`, `distrobox.ini`, `ContainerFiles/`, `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `scripts/appbox-launch`, `scripts/appbox-make-launchers`, `packages/`, `keys/`, `cosign.pub`, `.github/workflows/build-appbox.yml`, `.claude/settings.json`, `.claude/hooks/`
 
 ## Machine impact
 

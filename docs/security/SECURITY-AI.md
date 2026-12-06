@@ -83,10 +83,14 @@ Rules that follow from it:
   build, and the build itself fails if it ended up installed.
 - **Init hooks install only and always exit 0.** An upgrade there replaces
   files under an app that is starting; a failure there stops the box.
-- **An open app is never touched.** Changes to `host/appbox-update` keep the
-  is-an-app-open checks before every rebuild and every in-place upgrade.
-  The policy checks that they are present and ordered; the tests check that
-  they work.
+- **An open app's files are never changed.** Changes to `host/appbox-update`
+  keep the is-an-app-open checks before every rebuild and every in-place
+  upgrade (an open app's update is only downloaded), and changes to
+  `scripts/appbox-launch` keep its checks that the app is not already running
+  and that no other open app's packages change.
+  The policy checks that the updater's checks are present and ordered. The
+  launcher's checks have no policy rule; only `tests/unit/launch.bats` checks
+  them, so a change to them needs a test that fails without it.
 
 ### 1.2 What agents never run
 
@@ -307,5 +311,5 @@ gate matters:
 
 Stop and ask the owner, or open the pull request with the question in its
 body and add `hold` so it waits for the owner. A paused task costs a
-message. A bad push to `main` runs on every enrolled machine the next
-morning.
+message. A bad push to `main` runs on each awake enrolled machine within
+about an hour after the new timer is loaded.

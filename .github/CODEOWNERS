@@ -11,6 +11,8 @@
 /ContainerFiles/                        @Danathar
 /scripts/appbox.sh                      @Danathar
 /scripts/claude-desktop-sync            @Danathar
+/scripts/appbox-launch                  @Danathar
+/scripts/appbox-make-launchers          @Danathar
 /packages/                              @Danathar
 /keys/                                  @Danathar
 /cosign.pub                             @Danathar

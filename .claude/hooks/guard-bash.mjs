@@ -36,8 +36,11 @@
 //     the failed pull first reads the real box and writes notification state
 //     under ~/.local/state/appbox. That test is for the owner to run by hand.
 //   - Running host/install (symlinks the units and enables the timer),
-//     scripts/appbox.sh (image build step) and scripts/claude-desktop-sync
-//     (box-start init hook, which installs a package).
+//     scripts/appbox.sh (image build step), scripts/claude-desktop-sync
+//     (box-start init hook, which installs a package), scripts/appbox-launch
+//     (installs a downloaded update, then starts the app) and
+//     scripts/appbox-make-launchers (writes launchers as root in the box),
+//     also by their installed paths under /usr/libexec/appbox.
 //   - Behind any other program (`setarch x86_64 host/appbox-update`,
 //     `prlimit ... host/install`, `script -qc '...'`), a machine script's path
 //     is read as the command that program runs, with the same --show-config
@@ -219,9 +222,26 @@ function partIs(part, name) {
 }
 
 /**
+ * Whether `dir` names /usr/libexec/appbox as the kernel reads it: `//` and `.`
+ * add nothing, `..` steps back, and a component may be a glob for its name. A
+ * relative `appbox` counts too: a `cd /usr/libexec` before it makes it that one.
+ */
+function inLibexecAppbox(dir) {
+    const parts = [];
+    for (const part of dir.split('/')) {
+        if (part === '..') parts.pop();
+        else if (part !== '' && part !== '.') parts.push(part);
+    }
+    const n = parts.length;
+    if (!partIs(parts[n - 1], 'appbox')) return false;
+    return n === 1 ? !dir.startsWith('/') : partIs(parts[n - 2], 'libexec');
+}
+
+/**
  * Which machine script this word names, if any: 'updater' (host/appbox-update),
  * 'installer' (host/install), 'build' (scripts/appbox.sh), 'hook'
- * (claude-desktop-sync), 'unknown' for a file name the hook cannot see
+ * (claude-desktop-sync), 'launcher' (appbox-launch), 'makeLaunchers'
+ * (appbox-make-launchers), 'unknown' for a file name the hook cannot see
  * (`$X`, `{a,b}`), or null. `operand` is true when a shell will open the word
  * as a script file (`bash install`), where a bare `install` is the file in the
  * working directory rather than coreutils' install on the PATH.
@@ -235,6 +255,15 @@ export function machineScript(word, operand = false) {
     if (partIs(name, 'appbox-update')) return 'updater';
     if (partIs(name, 'appbox.sh')) return 'build';
     if (partIs(name, 'claude-desktop-sync')) return 'hook';
+    if (partIs(name, 'appbox-launch')) return 'launcher';
+    if (partIs(name, 'appbox-make-launchers')) return 'makeLaunchers';
+    // The image installs those two under shorter names; only that directory
+    // counts, however it is spelled. `./launch`, or `bash launch`, is refused
+    // as `./install` is: a `cd` before it may have entered that directory.
+    if (dir === '.' || (operand && dir === '') || inLibexecAppbox(dir)) {
+        if (partIs(name, 'launch')) return 'launcher';
+        if (partIs(name, 'make-launchers')) return 'makeLaunchers';
+    }
     if (partIs(name, 'install')) {
         if (operand && dir === '') return 'installer';
         const parent = basename(dir || '.');
@@ -254,6 +283,12 @@ const SCRIPT_WHY = {
         'this machine. The owner runs it when enrolling a machine.',
     build: 'scripts/appbox.sh is the image build step; it runs inside the CI image build (ContainerFiles/appbox), never on a machine.',
     hook: 'claude-desktop-sync is the box-start init hook; it installs a package and runs only inside a box, from distrobox-init.',
+    launcher:
+        'scripts/appbox-launch (/usr/libexec/appbox/launch) installs a downloaded update with apt and starts the app; ' +
+        'it runs only inside a box, from the exported launchers. Use `bats tests/unit/launch.bats`.',
+    makeLaunchers:
+        'scripts/appbox-make-launchers (/usr/libexec/appbox/make-launchers) writes the launchers as root; it runs only ' +
+        'inside a box, from the init hook.',
     unknown: 'the script name is built from a variable or brace group the hook cannot read; spell the path out.',
 };
 

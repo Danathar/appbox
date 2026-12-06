@@ -12,6 +12,7 @@ LABEL com.github.containers.toolbox="true" \
 
 COPY scripts/appbox.sh /tmp/appbox/
 COPY scripts/claude-desktop-sync /tmp/appbox/
+COPY scripts/appbox-launch scripts/appbox-make-launchers /tmp/appbox/
 COPY packages/appbox.packages /tmp/appbox/
 
 RUN UBUNTU_VERSION="${UBUNTU_VERSION}" bash /tmp/appbox/appbox.sh && \

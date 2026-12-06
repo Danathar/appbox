@@ -12,8 +12,10 @@ that keeps each machine's `apps` box current. The top rules:
 2. **Never bake a proprietary app (Claude Desktop) into the image.** It is
    public. Add the vendor repo and install from an install-only init hook
    that always exits 0, like `scripts/claude-desktop-sync`.
-3. **An open app is never touched.** Upgrades happen only in
-   `host/appbox-update`, only for closed apps in `guarded_apps`.
+3. **An open app's files are never changed.** While it is open its update
+   is only downloaded. Upgrades happen only for a closed app: in
+   `host/appbox-update`, or in `scripts/appbox-launch` right before the app
+   starts, which always starts the app in the end.
 4. **Never run `host/appbox-update` or `host/install` on a real machine**
    (`--show-config` is the one safe run). Test with `bats tests/unit` and
    `tests/e2e/`. Never call a function that must abort under errexit as

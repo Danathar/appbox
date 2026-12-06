@@ -50,7 +50,7 @@ directory level.
 | ---- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | 0    | docs    | `docs/**`, `*.md`, `tests/**`, `scripts/tests/**`, `.claude/memory/**`, `.claude/session-summary.md`, `.editorconfig`, `.gitignore`                                                                                                                                                                | none                                                                                                                                                                                                                    | `standard` |
 | 1    | tooling | `.github/**`, `scripts/*.mjs`, `policies/**`, `risk-config.json`, `.claude/skills/**`, `.cursor/**`, `renovate.json`, `.shellcheckrc`, `.coverage-thresholds.json`                                                                                                                                 | `node scripts/check-policies.mjs`, `node --test scripts/tests/*.test.mjs .claude/hooks/tests/*.test.mjs`, `actionlint`                                                                                                  | `elevated` |
-| 2    | live    | `host/**`, `hosts/**`, `distrobox.ini`, `ContainerFiles/**`, `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `packages/**`, `keys/**`, `cosign.pub`, `.github/workflows/build-appbox.yml`, `.claude/settings.json`, `.claude/hooks/**`, `.github/CODEOWNERS`, `.github/rulesets/**`, `LICENSE` | `shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync`, `bats tests/unit`, `node scripts/check-policies.mjs`, `node --test scripts/tests/*.test.mjs .claude/hooks/tests/*.test.mjs` | `highest`  |
+| 2    | live    | `host/**`, `hosts/**`, `distrobox.ini`, `ContainerFiles/**`, `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `scripts/appbox-launch`, `scripts/appbox-make-launchers`, `packages/**`, `keys/**`, `cosign.pub`, `.github/workflows/build-appbox.yml`, `.claude/settings.json`, `.claude/hooks/**`, `.github/CODEOWNERS`, `.github/rulesets/**`, `LICENSE` | `shellcheck host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers`, `bats tests/unit`, `node scripts/check-policies.mjs`, `node --test scripts/tests/*.test.mjs .claude/hooks/tests/*.test.mjs` | `highest`  |
 
 A path no row lists is Tier 1.
 
@@ -117,9 +117,10 @@ rule 3.
 - **`host/**`, `hosts/**`, `distrobox.ini`.** What every machine runs and how
   its box is built. Reach machines on the next timer run.
 - **`ContainerFiles/**`, `scripts/appbox.sh`, `scripts/claude-desktop-sync`,
-  `packages/**`.** What the public image contains, and the init hook that
-  runs on every box start. A failing init hook stops the box and every app in
-  it.
+  `scripts/appbox-launch`, `scripts/appbox-make-launchers`,
+  `packages/**`.** What the public image contains, the init hook and launcher
+  writer that run on every box start, and the launcher that installs updates.
+  A failing init hook stops the box and every app in it.
 - **`keys/**`, `cosign.pub`, `.github/workflows/build-appbox.yml`.** The
   signature chain: the base image check, the build, the signing, and the
   public key machines verify against.

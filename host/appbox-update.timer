@@ -1,12 +1,15 @@
 [Unit]
-Description=Daily check to recreate the appbox distrobox (weekly in practice)
+Description=Check every 15 minutes whether the appbox distrobox can be updated
 Documentation=https://github.com/Danathar/appbox
 
 [Timer]
-# Overnight, after Aurora's 04:00 uupd run. If the laptop is suspended or off
-# then, it runs as soon as it wakes up.
-OnCalendar=*-*-* 04:30:00
-RandomizedDelaySec=15m
+# Every 15 minutes, so a rebuild that waited for Signal and Claude to be closed
+# runs soon after they are. Most runs only look at the box's age and exit; the
+# app check (apt-get update in the box) runs once a day (app_check_hours in
+# host/appbox-update). If the laptop was suspended, it runs as soon as it
+# wakes up.
+OnCalendar=*:0/15
+RandomizedDelaySec=2m
 Persistent=true
 
 [Install]
