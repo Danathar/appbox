@@ -514,9 +514,29 @@ function subscriptEnd(text, i, inDouble) {
     return after[0] === '=' || after === '+=' ? end : -1;
 }
 
+// The text after the colon of a substring expansion `${NAME:offset:length}`
+// that starts at i, or null. The offset and length are arithmetic; `:-`, `:=`,
+// `:+` and `:?` are not substring forms.
+const SUBSTRING_HEAD = /^\$\{[!#]?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?:(?![-=+?])/;
+function substringArithmetic(text, i) {
+    const head = SUBSTRING_HEAD.exec(text.slice(i, i + 400));
+    if (!head) return null;
+    let depth = 0;
+    for (let k = i + 1; k < text.length; k++) {
+        if (text[k] === '\\') k++;
+        else if (text[k] === '{') depth++;
+        else if (text[k] === '}' && --depth === 0) return text.slice(i + head[0].length, k);
+    }
+    return text.slice(i + head[0].length);
+}
+
 export function arithmeticNames(input) {
     const names = [];
     walkExpanded(input, (text, i, inDouble) => {
+        if (text[i] === '$' && text[i + 1] === '{') {
+            const sub = substringArithmetic(text, i);
+            if (sub !== null) names.push(...(sub.match(ARITHMETIC_NAME) ?? []));
+        }
         const sub = subscriptEnd(text, i, inDouble);
         if (sub !== -1) {
             names.push(...(text.slice(i + 1, sub).match(ARITHMETIC_NAME) ?? []));
@@ -1541,15 +1561,18 @@ function checkSegment(words, state) {
             }
         }
     }
-    // `test -v 'x[HOME=7]'` and `[ -v 'x[HOME=7]' ]` evaluate the subscript.
-    if (cmd === 'test' || cmd === '[') {
-        const v = args.indexOf('-v');
-        if (v !== -1 && args[v + 1] !== undefined) {
+    // `test -v 'x[HOME=7]'`, `[ -v 'x[HOME=7]' ]` and `[[ -v 'x[HOME=7]' ]]`
+    // evaluate the subscript, for the operand after every -v (`[ -v a -a -v 'x[HOME=8]' ]`).
+    if (cmd === 'test' || cmd === '[' || cmd === '[[') {
+        let found = null;
+        args.forEach((a, v) => {
+            if (a !== '-v' || args[v + 1] === undefined) return;
             for (const name of arithmeticNames(args[v + 1])) {
                 const r = arithmeticRefusal(name);
-                if (r) return r;
+                if (r && !found) found = r;
             }
-        }
+        });
+        if (found) return found;
     }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
     // and so do `unset ${!GIT_CONFIG@}` and `v=GIT_CONFIG_COUNT; unset $v`.
