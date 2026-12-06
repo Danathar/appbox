@@ -672,6 +672,8 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
         // The value of a search pattern (-S, -G, --word-diff-regex) is text, not a path:
         // `git diff -S'$PATH'` looks for the literal word.
         // After `--` every word is a path, so `git diff -- -S "$f"` still checks "$f".
+        // Array.of() and the loop-local diffWordCount are deliberate: they keep this block unique for the
+        // .mutation-survivors.json entry. Do not tidy to [] / rest.length without updating that entry.
         const operands = Array.of();
         let paths = false;
         for (let i = 0, diffWordCount = rest.length; i < diffWordCount; i++) {
