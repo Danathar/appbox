@@ -263,6 +263,9 @@ const allowed = [
     "git diff --word-diff-regex='$x' README.md",
     'git log "$HOME_DIR"',
     'git commit -m "$msg"',
+    // a harmless here-string stays allowed
+    'cat <<< "hello"',
+    'cat <<< "$(git log -1)"',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
@@ -801,6 +804,25 @@ const blocked = [
     ['fish --command="git push --force origin x"', /force/],
     ["fish -C 'distrobox rm apps'", /distrobox rm/],
     ["cat <<'EOF' | bash\ndistrobox rm apps\nEOF", /distrobox rm/],
+    // `<<<` is a here-string, not a `<<` here-document, and the word after a redirection
+    // opens no `case`: bash still runs what these hide
+    ['cat <<< "$(git push --force origin main)"', /force/],
+    ['cat <<< $(sudo true)', /privilege escalation/],
+    ['cat <<<"$(sudo true)"', /privilege escalation/],
+    ['cat <<< `sudo true`', /privilege escalation/],
+    ['x=$(cat <<< E\n)\nE\ngit push origin main -f', /force/],
+    ['cat < <(sudo true)', /privilege escalation/],
+    ['x=$(<<< case x in)\ngit push origin main -f', /force/],
+    ['x=$(<<E case x in\nE\n)\ngit push origin main -f', /force/],
+    ['x=$(< case x in)\ngit push origin main -f', /force/],
+    ['x=$(> case x in)\ngit push origin main -f', /force/],
+    ['x=$(>& case x in)\ngit push origin main -f', /force/],
+    ['x=$(>| case x in)\ngit push origin main -f', /force/],
+    ['x=$(>\tcase x in)\ngit push origin main -f', /force/],
+    ['echo "$(tee >(cat); sudo true)"', /privilege escalation/],
+    ['echo "$(cat <(<f); sudo true)"', /privilege escalation/],
+    ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', /force/],
+    ['echo "$(true <|case y in y) sudo true;; esac)"', /privilege escalation/],
 ];
 
 for (const command of allowed) {
