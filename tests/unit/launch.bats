@@ -104,6 +104,7 @@ S
 #!/usr/bin/env bash
 echo "dpkg $*" >>"$STUB_CALLS"
 [ "$1" = --audit ] && printf '%s' "$STUB_AUDIT"
+[ "$1" = --configure ] && exit "${STUB_CONFIGURE_EXIT:-0}"
 # --compare-versions A le B, by sort -V (enough for these versions).
 if [ "$1" = --compare-versions ]; then
   [ "$3" = le ] || exit 2
@@ -295,6 +296,16 @@ launch() { run "$LAUNCH" "$@"; }
   export STUB_AUDIT="The following packages are only half configured"
   launch signal-desktop -- app
   [ "$(line_of 'dpkg --configure -a')" -lt "$(line_of 'no-download install')" ]
+  [[ "$(calls)" == *"app-started"* ]]
+}
+
+@test "an interrupted install that cannot be finished is logged and the app still starts" {
+  pending signal-desktop 7.1.0
+  export STUB_AUDIT="The following packages are only half configured" STUB_CONFIGURE_EXIT=1
+  launch signal-desktop -- app
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" == *"dpkg --configure -a"* ]]
+  grep -q "could not finish it; the weekly rebuild replaces the box" "$LOG"
   [[ "$(calls)" == *"app-started"* ]]
 }
 

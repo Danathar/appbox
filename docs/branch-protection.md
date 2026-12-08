@@ -60,11 +60,11 @@ import format, so it applies as-is.
   arrives as a pull request that passed the required checks.
 - **Three required checks**, all GitHub Actions (`integration_id` 15368):
 
-  | Check           | Workflow                                                      | What it covers                                                                                                     |
-  | --------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-  | `test`          | [`ci.yml`](../.github/workflows/ci.yml)                       | Passes only when shellcheck, actionlint, both unit test legs, the Node tests and the E2E image build all succeeded |
-  | `Coverage gate` | [`coverage-gate.yml`](../.github/workflows/coverage-gate.yml) | Line coverage of `host/appbox-update` and `host/install` stays above `.coverage-thresholds.json`                   |
-  | `policy-check`  | [`policy-check.yml`](../.github/workflows/policy-check.yml)   | The policies in [`policies/`](../policies/README.md), such as no proprietary app in the image and pinned actions   |
+  | Check           | Workflow                                                      | What it covers                                                                                                                                                                         |
+  | --------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `test`          | [`ci.yml`](../.github/workflows/ci.yml)                       | Passes only when shellcheck, actionlint, both unit test legs, the Node tests and the E2E image build all succeeded                                                                     |
+  | `Coverage gate` | [`coverage-gate.yml`](../.github/workflows/coverage-gate.yml) | Line coverage of `host/appbox-update`, `host/install`, `scripts/appbox-launch` and `scripts/appbox-make-launchers` stays within the floors and ceilings in `.coverage-thresholds.json` |
+  | `policy-check`  | [`policy-check.yml`](../.github/workflows/policy-check.yml)   | The policies in [`policies/`](../policies/README.md), such as no proprietary app in the image and pinned actions                                                                       |
 
   All three workflows run on every pull request to `main` with no path filter,
   so no pull request waits for a check that never starts. Renaming one of these

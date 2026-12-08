@@ -222,10 +222,11 @@ test('lcov mode fails, not passes, with no lcov_areas, no report, no file or no 
   assert.match(evaluateLcov(lcovThresholds(10), noCounts).failures[0], /covered_lines\/total_lines not present/);
 });
 
-test('the repository thresholds file is valid and covers both host scripts', () => {
+test('the repository thresholds file is valid and covers the host and launch scripts', () => {
   const real = JSON.parse(readFileSync(new URL('../../.coverage-thresholds.json', import.meta.url), 'utf8'));
   assert.equal(real.tool, 'kcov');
-  for (const area of ['host/appbox-update', 'host/install']) {
+  const scripts = ['host/appbox-update', 'host/install', 'scripts/appbox-launch', 'scripts/appbox-make-launchers'];
+  for (const area of scripts) {
     const cfg = real.areas[area];
     assert.ok(cfg, `${area} is configured`);
     assert.equal(cfg.file, area);
