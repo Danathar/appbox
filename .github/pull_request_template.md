@@ -17,7 +17,7 @@
 - [ ] None (docs, tests, or CI only)
 - [ ] Unit file changed (`host/*.service`, `host/*.timer`): each machine needs `systemctl --user daemon-reload` (or a re-run of `host/install`)
 - [ ] Image change: the new image reaches machines at their next weekly recreate
-- [ ] ini change that depends on the image: the image change is already merged and its `build-appbox` run on `main` is green (link it)
+- [ ] ini change that depends on the image: this PR is ready (not a draft) and its body has a `Depends-on: #N` line naming the image change's PR, and #N's `build-appbox` run on `main` is green before this merges (link it)
 
 ## Checks run
 

@@ -110,6 +110,11 @@ that would break a real machine.
   If a new `exported_apps` entry needs something new in the image, the image
   change merges first and CI must build and sign it before the ini change
   merges. Otherwise a machine can recreate with the new ini and the old image.
+  Open the ini change as a ready pull request, not a draft, with a line
+  `Depends-on: #N` naming the image change's pull request. The hive keeps it
+  `blocked` until #N merges. Before it merges, check that #N's `build-appbox`
+  run on `main` is green; the hive does not wait for that run yet
+  (hivecommons/hive#23095).
 - **Unit file changes need `systemctl --user daemon-reload` on each
   machine.** Self-update pulls a changed `host/*.service` or `host/*.timer`,
   but systemd keeps the old one loaded until the owner reloads (re-running
