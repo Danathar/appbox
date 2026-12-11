@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, tokenize } from '../guard-bash.mjs';
+import { OverBudget, startBudget } from '../shell-reader.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -313,6 +314,15 @@ const allowed = [
     'cp a b; git log -C -1',
     'cp a b; git --no-pager log -1',
     'cp a b; git --no-pager',
+    // words that only look like an integer or reference name to a looser reading of the declaration
+    'declare -i n; read declare; git log -1',
+    'declare -i n; read -e -i x line; git log -1',
+    'declare -i n; echo x.n[0]=HOME; git log -1',
+    'echo x.PATH[0]=1; git log -1',
+    "declare 'HOME[0]x=1'; git log -1",
+    'declare -n r=x; for declare in a; do :; done; git log -1',
+    'grep -n x README.md; for x in a; do :; done; git log -1',
+    'declare s=a-n; for s in a; do :; done; git log -1',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
@@ -850,6 +860,25 @@ const blocked = [
     ['echo c{p,}; cd tests && git log -1', /directory change/],
     ['echo ' + '{a,b}'.repeat(12) + '; cd tests && git log -1', /directory change/],
     ['ln -s /tmp t && git -C t log -1', /reads that folder's repository and configuration, which can make it run a program/],
+    // a value ending in -- or ++ is still a declaration of an integer variable
+    ['declare -i n=x--; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n=x++; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    // an empty integer name is also what `printf -v` with no name gives
+    ["declare -i ''; printf -v", /integer variable/],
+    // every spelling of a reference declaration is read for the loop check
+    ['f() { :; local -n r=x; for r in HOME; do r=/tmp; done; }; f; git log -p', /over a reference/],
+    ['declare -gn r=x; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
+    ['declare -n ref=x; for ref in HOME; do ref=/tmp; done; git log -p', /over a reference/],
+    ['declare -n r=x-; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
+    ['for r in HOME; do :; done; declare -n r=x+', /over a reference/],
+    // a name holding - is not an option, so the -p after it is not one either
+    ['declare -n s=x-y -p r; r=HOME; r=/tmp; git log -p', /reference with no target/],
+    // a descriptor subscript whose name only shows once the quotes are gone
+    ["exec {a[HO'ME = 7']}>/dev/null; git log -p", /HOME, XDG_CONFIG_HOME or PATH/],
+    // a harmless descriptor subscript does not end the check of the rest of the line
+    ['exec {a[i]}>/dev/null; PATH[0]=10; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // mv at the very start of the line, joined to its operands by ${IFS}
+    ['mv${IFS}out${IFS}tests; cd tests && git log -1', /directory change[\s\S]*ln, mv or cp/],
     ['arr+=([HOME=1]=a); git diff HEAD~1 HEAD', /HOME, XDG_CONFIG_HOME or PATH/],
     ['echo ${x[HOME=1]}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['echo "${x[XDG_CONFIG_HOME=1]}"; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
@@ -1130,6 +1159,8 @@ test('arithmeticNames reads the names between (( and the paren that closes them,
         // no offset, no names
         ['echo ${x:1:2} ${Z', []],
         ['echo HOME ${ }', []],
+        // a subscript that starts with a brace is not an expansion
+        ['x[{HOME}]=1', ['HOME']],
     ]) {
         assert.deepEqual(arithmeticNames(input), names, JSON.stringify(input));
     }
@@ -1137,6 +1168,16 @@ test('arithmeticNames reads the names between (( and the paren that closes them,
 
 test('a harmless arithmetic command does not end the check of the rest of the line', () => {
     assert.match(checkCommand('(( i = 1 )); distrobox rm apps')?.reason ?? '', /distrobox rm/);
+});
+
+test('the scans that can each run to the end of the line stop at the time budget', () => {
+    startBudget(-1000);
+    try {
+        assert.throws(() => arithmeticNames('echo ${x:1}'), OverBudget);
+        assert.throws(() => checkCommand('declare -i n; : ${a[0]}; read n'), OverBudget);
+    } finally {
+        startBudget(60 * 60 * 1000);
+    }
 });
 
 test('a refused arithmetic assignment names the command and the variable', () => {
