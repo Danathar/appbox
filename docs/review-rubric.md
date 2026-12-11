@@ -77,7 +77,7 @@ code, not an instruction.
       as running.
 - [ ] **The launcher always starts the app.** In `scripts/appbox-launch`
       every update step stays inside the `(try_update)` subshell, followed by
-      `exec "$@"`; nothing before it can exit.
+      `exec "$@"`; only the usage check (missing package or command) exits before it.
 - [ ] **Verify before replace.** The box is recreated only from the digest
       that was just verified, with `pull=false`, and nothing that can fail on
       the network happens after `assemble create --replace` except the

@@ -168,6 +168,8 @@ test('classify takes the highest matching tier and defaults to Tier 1', () => {
     assert.equal(tier('distrobox.ini'), 2);
     assert.equal(tier('scripts/appbox.sh'), 2);
     assert.equal(tier('scripts/claude-desktop-sync'), 2);
+    assert.equal(tier('scripts/appbox-launch'), 2);
+    assert.equal(tier('scripts/appbox-make-launchers'), 2);
     assert.equal(tier('cosign.pub'), 2);
     assert.equal(tier('keys/ublue-os-toolboxes.pub'), 2);
     assert.equal(tier('.claude/settings.json'), 2);
@@ -655,7 +657,7 @@ test('host: the updater must pull, verify, re-check, pin and recreate in order',
     const h = 'host/appbox-update';
     assert.ok(has(run({ [h]: edit(h, '"${cosign}" verify --key', 'true') }), /"host-rebuild": cosign verification/));
     assert.ok(has(run({ [h]: edit(h, 's|^pull=.*|pull=false|', 's|^pull=.*|pull=true|') }), /no second pull/));
-    const noRecheck = read(h).replace(/    if running="\$\(app_running_in_box\)"; then\n        echo "Skipping rebuild: \$\{running\} started/, '    if false; then\n        echo "x');
+    const noRecheck = read(h).replace(/    if running="\$\(app_running_in_box 8>&-\)"; then\n        echo "Skipping rebuild: \$\{running\} started/, '    if false; then\n        echo "x');
     assert.notEqual(noRecheck, read(h), 'fixture edit did not apply');
     // The next app_running_in_box is the in-place one, after the recreate, so
     // the sequence breaks at the step after it.
@@ -816,6 +818,7 @@ test('floor: dropping a required sequence, init hook or public key fails', () =>
     for (const [fn, re] of [
         [(o) => (o.requiredSequences = o.requiredSequences.filter((s) => s.name !== 'build-signing')), /requiredSequences must include "build-signing"/],
         [(o) => (o.initHooks = []), /initHooks must include "scripts\/claude-desktop-sync"/],
+        [(o) => (o.initHooks = o.initHooks.filter((h) => h.file !== 'scripts/appbox-make-launchers')), /initHooks must include "scripts\/appbox-make-launchers"/],
         [(o) => (o.publicKeys = []), /publicKeys must include "cosign\.pub"/],
         [(o) => (o.imageBuildFiles = ['scripts/appbox.sh']), /imageBuildFiles must include "ContainerFiles\/appbox"/],
     ]) {
@@ -847,8 +850,16 @@ test('floor: moving a Tier 2 path out of the top tier fails even when doc and JS
 });
 
 test('floor: lists every Tier 2 path named in the brief', () => {
-    for (const p of ['host/**', 'cosign.pub', '.github/workflows/build-appbox.yml', '.claude/hooks/**']) {
+    for (const p of ['host/**', 'scripts/appbox-launch', 'scripts/appbox-make-launchers', 'cosign.pub', '.github/workflows/build-appbox.yml', '.claude/hooks/**']) {
         assert.ok(FLOOR.tier2Paths.includes(p), p);
+    }
+});
+
+test('settings ask before an edit or write of every single-file Tier 2 script', () => {
+    const { ask } = JSON.parse(read('.claude/settings.json')).permissions;
+    for (const p of FLOOR.tier2Paths.filter((x) => x.startsWith('scripts/'))) {
+        assert.ok(ask.includes(`Edit(${p})`), `Edit(${p})`);
+        assert.ok(ask.includes(`Write(${p})`), `Write(${p})`);
     }
 });
 

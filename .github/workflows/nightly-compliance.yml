@@ -23,7 +23,10 @@ name: Nightly compliance
 #                   can see packages at all.
 #   policies    node scripts/check-policies.mjs, when that file exists, and a
 #               compare of policies/check-policies-corpus.json with its
-#               canonical copy in Danathar/dns-failover.
+#               canonical copy in Danathar/dns-failover, and of the shared
+#               guard files (.claude/hooks/shell-reader.mjs, tests/fixtures/
+#               gate-refusal-corpus.json) with Danathar/akmods and
+#               Danathar/atomic-image-builder.
 #
 # The image job reads its tunables (staleness threshold, registry retries)
 # from .github/auto-qa-tuning.json and records what it measured as `auto-qa`
@@ -239,3 +242,29 @@ jobs:
             exit 1
           fi
           echo "$CORPUS matches Danathar/dns-failover main ($got)."
+
+      # .claude/hooks/shell-reader.mjs and tests/fixtures/gate-refusal-corpus.json
+      # are byte-identical copies of files kept in Danathar/akmods and
+      # Danathar/atomic-image-builder. Their tests pin each copy's hash, which
+      # catches a local edit but not a copy that has fallen behind its
+      # original, so this compares each with its original's main.
+      - name: Compare the shared guard files with their originals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rc=0
+          compare() { # args: file path, then the repository that holds the original
+            local want got
+            want=$(gh api "repos/$2/contents/$1" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
+            got=$(sha256sum "$1" | cut -d' ' -f1)
+            if [ "$got" != "$want" ]; then
+              echo "::error::$1 is $got; $2 main has $want. Copy the file from there and update its pinned hash."
+              rc=1
+            else
+              echo "$1 matches $2 main ($got)."
+            fi
+          }
+          compare .claude/hooks/shell-reader.mjs Danathar/akmods
+          compare tests/fixtures/gate-refusal-corpus.json Danathar/atomic-image-builder
+          exit "$rc"

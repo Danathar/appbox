@@ -172,9 +172,9 @@ systemd-run --user --wait --collect ~/claude/appbox/host/appbox-update --force
 - **Laptop that sleeps:** the 15-minute timer runs as soon as the lid
   opens. The script waits for the network and retries, so nothing is needed.
 - **Always on:** an open app's update is downloaded by the daily app check
-  and installed by its launcher the next time the app starts, so restarting
-  an app is enough to update it. The weekly rebuild still needs both apps
-  closed; it runs within about 15 minutes of that. The owner gets
+  and installed on the daily check after the app is closed. Once the new
+  launchers are exported in a follow-up, it installs at the next app start.
+  The weekly rebuild still needs both apps closed; it runs within about 15 minutes of that. The owner gets
   "Signal 8.x is ready" once per downloaded version, "Weekly apps update is
   waiting" once when a rebuild is first skipped, and "apps box is N days old"
   once a day once the box is twice its maximum age (14 days by default). Tell

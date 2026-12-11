@@ -102,7 +102,8 @@ The Tier 2 invariants of the image and of `host/appbox-update`.
   `AllowInsecureRepositories`, `--insecure` (curl, and cosign's
   `--insecure-ignore-tlog`/`-sct`), `--allow-insecure-registry`,
   `--tls-verify=false`, `--no-check-certificate`, `curl -k`.
-- **The init hook installs only and never fails** (`scripts/claude-desktop-sync`):
+- **The init hook installs only and never fails** (`scripts/claude-desktop-sync`,
+  and `scripts/appbox-make-launchers`, which it runs):
   no `upgrade`, `dist-upgrade`, `full-upgrade` or `--only-upgrade` outside
   comments and quoted text; no `set -e`; the last command is `exit 0`.
   distrobox-init runs with errexit, so a failing hook stops the box and every
@@ -196,11 +197,12 @@ a policy drops below it:
   `jobPermissionsSuffice` lists nothing but `build-appbox.yml`;
 - `claude-desktop` stays a proprietary package, both image build files and
   the package list stay checked, the `build-signing`, `host-rebuild` and
-  `image-no-proprietary` sequences, the init hook rule and both public keys
+  `image-no-proprietary` sequences, both init hook rules and both public keys
   stay;
 - every Tier 2 path named in the brief (`host/**`, `hosts/**`,
   `distrobox.ini`, `ContainerFiles/**`, `scripts/appbox.sh`,
-  `scripts/claude-desktop-sync`, `packages/**`, `keys/**`, `cosign.pub`,
+  `scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+  `scripts/appbox-make-launchers`, `packages/**`, `keys/**`, `cosign.pub`,
   `.github/workflows/build-appbox.yml`, `.claude/settings.json`,
   `.claude/hooks/**`) stays in the highest tier of `risk-config.json`.
 

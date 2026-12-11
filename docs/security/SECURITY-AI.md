@@ -88,8 +88,9 @@ Rules that follow from it:
   upgrade (an open app's update is only downloaded), and changes to
   `scripts/appbox-launch` keep its checks that the app is not already running
   and that no other open app's packages change.
-  The policy checks that they are present and ordered; the tests check that
-  they work.
+  The policy checks that the updater's checks are present and ordered. The
+  launcher's checks have no policy rule; only `tests/unit/launch.bats` checks
+  them, so a change to them needs a test that fails without it.
 
 ### 1.2 What agents never run
 
@@ -128,7 +129,20 @@ features is blocked.
   runs as `git`. This covers a prefix such as `PATH=... git log`, a statement
   of its own, `env`, `export`, `declare`, `typeset`, `local`, `readonly`,
   `read`, `mapfile`, `readarray`, `printf -v`, a `for` or `select` loop
-  variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`.
+  variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`, also
+  inside an array subscript such as `x[HOME=1]=a` or `x=([HOME=1]=a)`, or in
+  an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt` or `-ge` inside `[[ ]]`,
+  such as `[[ HOME=7 -eq 7 ]]`, the offset or length of a substring such as
+  `${x:HOME=1}`, or a value given to an integer variable (`declare -i n;
+  n=HOME=5`). Filling an integer variable with `read`, `mapfile`,
+  `printf -v`, `for`, `select`, `getopts` or `${n:=...}` is refused whatever
+  the value (bash's own `OPTIND`, `RANDOM`, `SRANDOM` and `HISTCMD` count as
+  integer variables), and so is a nameref with no target (`declare -n r`) or
+  one that points at an integer variable (`declare -n r=OPTIND`), and `for r`
+  when `r` is a nameref, which points it at each word in turn. `wait -p HOME`
+  assigns too. A descriptor variable such as `exec {HOME}>/dev/null`, an
+  element such as `PATH[0]=x`, a nameref such as `declare -n r=HOME`, and
+  `printf -v` or `read` behind `command -p` are refused too.
   A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
   is refused too.
 - **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,
@@ -138,9 +152,29 @@ features is blocked.
 - **Directory change:** `git`, `node`, `bats` or `actionlint` is refused in a
   command line where `cd`, `pushd` or `popd` may leave the checkout, as in
   `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
-  are not refused for this. `env -C` (or `--chdir`) is not refused for the
-  directory change yet: `env -C /tmp git diff -- x .env` is refused only
-  because it names `.env`.
+  are not refused for this. `env -C DIR` (or `--chdir`) counts as a `cd` to
+  DIR, so `env -C /tmp git diff -- x README.md` is refused. On a line that
+  also runs `ln`, `mv` or `cp`, every `cd`, `pushd` or `popd` counts as
+  leaving and `git -C` is refused, because those can turn the folder into a
+  link out of the checkout first, as in `ln -s /tmp t && cd t && git log -p`. They are also
+  refused when the Bash session itself already sits outside the checkout
+  after a `cd` made in an earlier call; run `cd "$CLAUDE_PROJECT_DIR"` on its
+  own first.
+- **Launchers that move the command:** `git`, `node`, `bats` or `actionlint`
+  started through `systemd-run`, `flatpak-spawn`, `bwrap`, `unshare`, `nsenter`
+  or `chroot` is refused
+  whatever their options say. They can start it in another folder or with
+  another environment (`--directory`, `--env=HOME=...`, `--clear-env`,
+  `--chdir`, `--working-directory`, a unit property such as
+  `-p WorkingDirectory=...` or `-p ExecStartPre=...`), outside what the
+  other checks read. Run the command directly instead.
+- **Home folder operand:** a `git` operand that starts with `~`, `$HOME` or
+  `${HOME}`, such as `git diff -- "$HOME/.bashrc" README.md`, is refused: Git
+  reads a file outside the repository as a plain file.
+- **Variable in a diff operand:** a `git diff` operand holding any other
+  variable, such as `$PWD/../x` or `"$base"...HEAD`, is refused: the guard
+  cannot read where it points. Write the path or revision out. An operand
+  produced by a `$(...)` substitution is not refused for this.
 - **Shell expansion:** commands inside a substitution or backticks are
   checked, and a secret file named beside one is still refused. `$'...'`
   quoting is decoded. A command name built with braces that can expand to a
@@ -161,7 +195,7 @@ features is blocked.
   /dev/null .env` is refused.
 
 The shared refusal tests record known gaps: ordinary brace expansion of
-operands, tilde operands, and input or output redirections are not all
+operands and input or output redirections are not all
 refused. The hook is a mistake-catching aid, not a sandbox; follow the
 agent rules even when a command passes it.
 
@@ -293,5 +327,5 @@ gate matters:
 
 Stop and ask the owner, or open the pull request with the question in its
 body and add `hold` so it waits for the owner. A paused task costs a
-message. A bad push to `main` runs on every enrolled machine the next
-morning.
+message. A bad push to `main` runs on each awake enrolled machine within
+about an hour after the new timer is loaded.

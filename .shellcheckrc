@@ -1,8 +1,9 @@
 # ShellCheck settings, read by shellcheck itself and so by the `Lint
 # (shellcheck)` job in .github/workflows/ci.yml and by local runs.
 #
-# host/appbox-update, host/install, scripts/appbox.sh and
-# scripts/claude-desktop-sync pass with no disables; keep it that way.
+# host/appbox-update, host/install, scripts/appbox.sh,
+# scripts/claude-desktop-sync, scripts/appbox-launch and
+# scripts/appbox-make-launchers pass with no disables; keep it that way.
 #
 # SC2030/SC2031: each @test in bats runs in its own subshell, so a test that
 # exports a STUB_* variable for the script it runs trips these "change is

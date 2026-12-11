@@ -1,6 +1,6 @@
 name: Coverage gate
 
-# Measures line coverage of host/appbox-update and host/install under the bats
+# Measures line coverage of the host/ and scripts/ shell scripts under the bats
 # unit tests (tests/unit) with kcov, inside a Fedora container where kcov is
 # packaged, and fails when either drops below its floor in
 # .coverage-thresholds.json (compared by scripts/coverage-gate.mjs). The table
@@ -44,7 +44,9 @@ jobs:
         run: |
           kcov --version
           export APPBOX_TEST_REPO="$RUNNER_TEMP/appbox-under-test"
-          kcov --include-pattern="$APPBOX_TEST_REPO/host/" coverage bats tests/unit
+          # host/ scripts run from the fixed copy; scripts/appbox-launch and
+          # scripts/appbox-make-launchers run from the checkout (launch.bats).
+          kcov --include-pattern="$APPBOX_TEST_REPO/host/,$PWD/scripts/" coverage bats tests/unit
 
       - name: Compare against floor
         run: |

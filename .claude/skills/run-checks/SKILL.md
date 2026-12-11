@@ -22,7 +22,8 @@ Without a local shellcheck, use the container from
 `podman run --rm -v "$PWD:/mnt:ro,z" -w /mnt docker.io/koalaman/shellcheck:stable host/appbox-update host/install scripts/appbox.sh scripts/claude-desktop-sync scripts/appbox-launch scripts/appbox-make-launchers`.
 
 When the change touches the image (`ContainerFiles/`, `scripts/appbox.sh`,
-`scripts/claude-desktop-sync`, `packages/`, `keys/`), the end-to-end checks in
+`scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+`scripts/appbox-make-launchers`, `packages/`, `keys/`), the end-to-end checks in
 `tests/e2e/` matter most; CI runs them against a fresh build. A local build is
 `podman build -f ContainerFiles/appbox -t localhost/appbox:test .`, always with
 the `localhost/appbox:test` tag.

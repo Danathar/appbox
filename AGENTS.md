@@ -24,13 +24,13 @@ Two halves that ship from the same repository:
    image once it is 7 days old and no guarded app is open, and once a day
    upgrades Signal and Claude in place inside the box. **An open app's files
    are never changed**: no rebuild, no upgrade. For an open app the update is
-   only downloaded, and the app's launcher (`scripts/appbox-launch`, installed
-   as `/usr/libexec/appbox/launch`) installs it right before the app's next
-   start.
+   only downloaded. Once the generated launchers are exported in a follow-up,
+   `/usr/libexec/appbox/launch` installs it before the next start; until then,
+   the daily check installs it after the app is closed.
 
 **`main` is live.** Every enrolled machine pulls `main` on its next timer run
-(nightly, or when a laptop wakes) and runs what it finds. There is no staging
-step. A merge to `main` is a deploy to every machine. That is the reason for
+(within about an hour while awake, or when a laptop wakes) and runs what it
+finds, once the new timer is loaded. There is no staging step. A merge to `main` is a deploy to every machine. That is the reason for
 most of the rules below. [docs/working-on-the-repo.md](docs/working-on-the-repo.md)
 explains what each kind of change deploys and when; read it before changing
 anything that machines run.
@@ -75,14 +75,20 @@ that would break a real machine.
   `scripts/appbox-launch` right before the app it starts, never while that
   app runs and never changing other packages while another guarded app runs.
   While an app is open, `host/appbox-update` may only download its update, to
-  `/var/cache/appbox/archives`. Init hooks install only and never upgrade,
+  `/var/cache/appbox/downloads`, then publish it to `/var/cache/appbox/archives`.
+  Init hooks install only and never upgrade,
   because a box usually starts because an app was just clicked. Closing a
   window leaves Signal and Claude running in the tray, which still counts as
   open.
 - **The launcher always starts the app.** `scripts/appbox-launch` does every
   update step in a subshell and then `exec`s the app whatever happened, and
   `scripts/appbox-make-launchers` falls back to a plain copy of the vendor's
-  launcher. A bug there must cost an update, never the app.
+  launcher. A bug there must cost an update, never the app. The one wait: while
+  an install holds the shared lock (`~/.local/state/appbox/launch.lock`), the
+  launcher waits for it with no time limit, because starting then could run
+  the app on half-replaced files. The lock is let go when its holder exits, and
+  every command run under it closes the descriptor, so only a live install
+  keeps the app waiting.
 - **Init hooks always exit 0.** `distrobox-init` runs with `errexit`, so a
   failing hook keeps the box, and every app in it, from starting.
 - **Never run `host/appbox-update` or `host/install` on a real machine.** The
@@ -137,7 +143,8 @@ is in [docs/agent-boundaries.md](docs/agent-boundaries.md).
   checks, and tests for any tooling change.
 - **Tier 2:** anything machines run or the image contains: `host/`,
   `hosts/`, `distrobox.ini`, `ContainerFiles/`, `scripts/appbox.sh`,
-  `scripts/claude-desktop-sync`, `packages/`, `keys/`, `cosign.pub`,
+  `scripts/claude-desktop-sync`, `scripts/appbox-launch`,
+  `scripts/appbox-make-launchers`, `packages/`, `keys/`, `cosign.pub`,
   `.github/workflows/build-appbox.yml`, and the agent boundary itself,
   `.claude/settings.json` and `.claude/hooks/**`. Highest scrutiny: the
   reviewer agent reviews it, tests cover the change, and the PR states its
@@ -207,8 +214,11 @@ the command the way the shell would (through `env`, `timeout`, `bash -c`,
 absolute paths, wrappers and nesting) and refuses:
 
 - running `host/appbox-update` (except `--show-config`), `host/install`,
-  `scripts/appbox.sh` or `scripts/claude-desktop-sync` (the first two are
-  allowed in an owner session, below);
+  `scripts/appbox.sh`, `scripts/claude-desktop-sync`, `scripts/appbox-launch` or
+  `scripts/appbox-make-launchers`, the last two also by their installed paths under
+  `/usr/libexec/appbox`, and as `./launch` or `bash launch` (likewise
+  `make-launchers`) from any directory (`host/appbox-update` and `host/install` are allowed
+  in an owner session, below);
 - `distrobox rm`, `stop`, `upgrade`, `assemble rm`, and `assemble create`
   without `--dry-run` (the repo's ini sets `replace=true`, so it deletes the
   existing box first); removing, stopping or killing the `apps` box or a

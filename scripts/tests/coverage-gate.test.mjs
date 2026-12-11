@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -222,10 +222,11 @@ test('lcov mode fails, not passes, with no lcov_areas, no report, no file or no 
   assert.match(evaluateLcov(lcovThresholds(10), noCounts).failures[0], /covered_lines\/total_lines not present/);
 });
 
-test('the repository thresholds file is valid and covers both host scripts', () => {
+test('the repository thresholds file is valid and covers the host and launch scripts', () => {
   const real = JSON.parse(readFileSync(new URL('../../.coverage-thresholds.json', import.meta.url), 'utf8'));
   assert.equal(real.tool, 'kcov');
-  for (const area of ['host/appbox-update', 'host/install']) {
+  const scripts = ['host/appbox-update', 'host/install', 'scripts/appbox-launch', 'scripts/appbox-make-launchers'];
+  for (const area of scripts) {
     const cfg = real.areas[area];
     assert.ok(cfg, `${area} is configured`);
     assert.equal(cfg.file, area);
@@ -237,6 +238,21 @@ test('the repository thresholds file is valid and covers both host scripts', () 
   const guard = real.lcov_areas['.claude/hooks/guard-bash.mjs'];
   assert.equal(guard.file, '.claude/hooks/guard-bash.mjs');
   assert.ok(Number.isInteger(guard.ceiling.missing_lines) && guard.ceiling.missing_lines >= 0);
+});
+
+// kcov runs the bats shell with xtrace on, and the trace of bats' own
+// internals makes kcov drop lines of the scripts under test (issue #234:
+// launch.bats left appbox-launch at 45 of 79 lines and appbox-make-launchers
+// out of the report). helpers.bash turns the trace off, so each unit test file
+// must load it or turn the trace off itself.
+test('every bats unit test file turns off the shell trace kcov enables', () => {
+  const dir = new URL('../../tests/unit/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.bats'));
+  assert.ok(files.includes('launch.bats'));
+  for (const f of files) {
+    const text = readFileSync(new URL(f, dir), 'utf8');
+    assert.match(text, /^(load helpers|set \+x)$/m, `${f} must load helpers or run set +x`);
+  }
 });
 
 // The CLI's exit status is what fails the Coverage gate check in CI, so these

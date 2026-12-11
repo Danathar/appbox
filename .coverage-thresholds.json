@@ -1,5 +1,5 @@
 {
-  "$comment": "Line-coverage floors for the host scripts under the bats unit tests (tests/unit), measured with kcov in a Fedora container by .github/workflows/coverage-gate.yml and enforced by scripts/coverage-gate.mjs. kcov measures only lines for Bash. The tests run each script from a scratch copy of the repo at one fixed path (APPBOX_TEST_REPO), so 'file' is matched as a path suffix in kcov's per-file list. Each floor sits a few points below the 'measured' number from the CI run named there; scripts/coverage-gate.mjs reads only 'floor'. kcov never credits an empty case arm or a 'done < file' line, so host/appbox-update cannot reach 100%. Floors only go up. Raising a floor makes the check catch more, so it is the 'Adding or widening a check' case in AGENTS.md's owner's standing decisions: an agent may raise one without asking. Lowering a floor, or exempting anything from it, needs the owner. 'ceiling.missing_lines' is the most lines the tests may leave unrun (total_lines - covered_lines), so new lines no test reaches fail the check even when the percentage barely moves. Ceilings follow the floors' rule the other way round: lowering one is routine; raising one needs a reason in the commit. 'lcov_areas' are checked by 'node scripts/coverage-gate.mjs --lcov <file>' against an lcov report from the node tests (.claude/hooks/guard-bash.mjs and the shared reader .claude/hooks/shell-reader.mjs, in-process coverage only: the corpus rows that run the hook as a child process are not counted, so the count is high, never low).",
+  "$comment": "Line-coverage floors for the host and launch scripts under the bats unit tests (tests/unit), measured with kcov in a Fedora container by .github/workflows/coverage-gate.yml and enforced by scripts/coverage-gate.mjs. kcov measures only lines for Bash. The tests run each host/ script from a scratch copy of the repo at one fixed path (APPBOX_TEST_REPO) and the launch scripts from the checkout, so 'file' is matched as a path suffix in kcov's per-file list. Each floor sits a few points below the 'measured' number from the CI run named there; scripts/coverage-gate.mjs reads only 'floor'. kcov never credits an empty case arm or a 'done < file' line, so host/appbox-update cannot reach 100%. It also never credits the first line of the two-line 'apt-get -s' command in scripts/appbox-launch, which the tests do run. Floors only go up. Raising a floor makes the check catch more, so it is the 'Adding or widening a check' case in AGENTS.md's owner's standing decisions: an agent may raise one without asking. Lowering a floor, or exempting anything from it, needs the owner. 'ceiling.missing_lines' is the most lines the tests may leave unrun (total_lines - covered_lines), so new lines no test reaches fail the check even when the percentage barely moves. Ceilings follow the floors' rule the other way round: lowering one is routine; raising one needs a reason in the commit. 'lcov_areas' are checked by 'node scripts/coverage-gate.mjs --lcov <file>' against an lcov report from the node tests (.claude/hooks/guard-bash.mjs and the shared reader .claude/hooks/shell-reader.mjs, in-process coverage only: the corpus rows that run the hook as a child process are not counted, so the count is high, never low).",
   "tool": "kcov",
   "areas": {
     "host/appbox-update": {
@@ -15,6 +15,20 @@
       "floor": { "lines": 95 },
       "ceiling": { "missing_lines": 0 },
       "measured": { "lines": 100, "commit": "d98d2f8", "run": 43346007326 }
+    },
+    "scripts/appbox-launch": {
+      "summary": "coverage/bats/coverage.json",
+      "file": "scripts/appbox-launch",
+      "floor": { "lines": 95 },
+      "ceiling": { "missing_lines": 2 },
+      "measured": { "lines": 96.2, "commit": "7f92a49", "run": 47716419701 }
+    },
+    "scripts/appbox-make-launchers": {
+      "summary": "coverage/bats/coverage.json",
+      "file": "scripts/appbox-make-launchers",
+      "floor": { "lines": 90 },
+      "ceiling": { "missing_lines": 1 },
+      "measured": { "lines": 94.12, "commit": "7f92a49", "run": 47716419701 }
     }
   },
   "lcov_areas": {
@@ -25,8 +39,8 @@
     },
     ".claude/hooks/shell-reader.mjs": {
       "file": ".claude/hooks/shell-reader.mjs",
-      "ceiling": { "missing_lines": 15 },
-      "measured": { "missing_lines": 15, "total_lines": 1371, "commit": "a124e40", "node": "v26.12.0", "run": 46815849108 }
+      "ceiling": { "missing_lines": 9 },
+      "measured": { "missing_lines": 9, "total_lines": 1385, "commit": "acc133a", "node": "v26.13.1", "run": 48019964239 }
     }
   }
 }

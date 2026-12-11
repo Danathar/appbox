@@ -789,6 +789,8 @@ export const FLOOR = {
         'ContainerFiles/**',
         'scripts/appbox.sh',
         'scripts/claude-desktop-sync',
+        'scripts/appbox-launch',
+        'scripts/appbox-make-launchers',
         'packages/**',
         'keys/**',
         'cosign.pub',
@@ -800,7 +802,7 @@ export const FLOOR = {
     packageLists: ['packages/appbox.packages'],
     imageBuildFiles: ['scripts/appbox.sh', 'ContainerFiles/appbox'],
     sequences: ['build-signing', 'host-rebuild', 'image-no-proprietary'],
-    initHooks: ['scripts/claude-desktop-sync'],
+    initHooks: ['scripts/claude-desktop-sync', 'scripts/appbox-make-launchers'],
     publicKeys: ['cosign.pub', 'keys/ublue-os-toolboxes.pub'],
 };
 

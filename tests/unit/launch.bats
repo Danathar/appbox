@@ -11,6 +11,23 @@
 # script's mount-namespace check sees it as running in this box; apps in
 # $STUB_RUNNING_ELSEWHERE get a pid with no /proc entry (another box).
 
+# Under kcov (.github/workflows/coverage-gate.yml) the bats shell itself runs
+# with xtrace on. This file does not load helpers.bash, which turns that off,
+# and with it on the trace of bats' own internals made kcov drop the scripts'
+# lines: appbox-launch showed 45 of 79 lines run and appbox-make-launchers was
+# missing from the report. Only the scripts need tracing; they run in a child
+# bash that kcov traces through BASH_ENV. Outside kcov this does nothing.
+set +x
+
+@test "guarded app lists agree across updater and launcher scripts" {
+  list() { sed -n 's/^guarded_apps="\(.*\)"$/\1/p' "$1"; }
+  root="${BATS_TEST_DIRNAME}/../.."
+  expected="$(list "${root}/host/appbox-update")"
+  [ -n "${expected}" ]
+  [ "$(list "${root}/scripts/appbox-launch")" = "${expected}" ]
+  [ "$(list "${root}/scripts/appbox-make-launchers")" = "${expected}" ]
+}
+
 setup() {
   SRC="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SANDBOX="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/sandbox"
@@ -87,6 +104,13 @@ S
 #!/usr/bin/env bash
 echo "dpkg $*" >>"$STUB_CALLS"
 [ "$1" = --audit ] && printf '%s' "$STUB_AUDIT"
+[ "$1" = --configure ] && exit "${STUB_CONFIGURE_EXIT:-0}"
+# --compare-versions A le B, by sort -V (enough for these versions).
+if [ "$1" = --compare-versions ]; then
+  [ "$3" = le ] || exit 2
+  [ "$(printf '%s\n%s\n' "$2" "$4" | sort -V | head -n1)" = "$2" ]
+  exit
+fi
 exit 0
 S
   cat >"$STUBS/sudo" <<'S'
@@ -146,18 +170,20 @@ launch() { run "$LAUNCH" "$@"; }
   [[ "$(calls)" != *"sudo"* ]]
 }
 
-@test "a launch that cannot get the lock says so, then starts without updating" {
+@test "a launch waits beyond the lock timeout until the installation releases it" {
   pending signal-desktop 7.1.0
   mkdir -p "$HOME/.local/state/appbox"
   # Held as host/appbox-update holds it around its apt runs in the box.
   exec 8>>"$HOME/.local/state/appbox/launch.lock"
   flock 8
-  launch signal-desktop -- app
-  flock -u 8
+  (sleep 2; echo "lock-released" >>"$CALLS"; flock -u 8) &
+  local holder=$!
+  launch signal-desktop -- app 8>&-
+  wait "$holder"
   [[ "$(calls)" == *"Finishing an update Signal opens when it is done."* ]]
-  [ "$(line_of 'Finishing an update')" -lt "$(line_of 'app-started')" ]
-  [[ "$(calls)" != *"sudo"* ]]
-  grep -q "an update held the lock too long" "$LOG"
+  [ "$(line_of 'lock-released')" -lt "$(line_of 'sudo -n env DEBIAN_FRONTEND=noninteractive apt-get')" ]
+  [ "$(line_of 'sudo -n env DEBIAN_FRONTEND=noninteractive apt-get')" -lt "$(line_of 'app-started')" ]
+  grep -q "an update has held the lock a long time" "$LOG"
 }
 
 @test "a free lock starts the update without a waiting notice" {
@@ -203,6 +229,15 @@ launch() { run "$LAUNCH" "$@"; }
   [ ! -e "$CACHE/signal-desktop_7.1.0_amd64.deb" ]
   [ ! -e "$CACHE/libfoo_1%3a2.0_amd64.deb" ]
   [ -e "$CACHE/claude-desktop_1.1.0_amd64.deb" ]
+}
+
+@test "an older download that a newer one overtook is removed after the install" {
+  pending signal-desktop 7.2.0
+  : >"$CACHE/signal-desktop_7.1.0_amd64.deb"
+  launch signal-desktop -- app
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.2.0 ]
+  [ ! -e "$CACHE/signal-desktop_7.1.0_amd64.deb" ]
+  [ ! -e "$CACHE/signal-desktop_7.2.0_amd64.deb" ]
 }
 
 @test "the install shows a notification that names appbox's launcher" {
@@ -261,6 +296,16 @@ launch() { run "$LAUNCH" "$@"; }
   export STUB_AUDIT="The following packages are only half configured"
   launch signal-desktop -- app
   [ "$(line_of 'dpkg --configure -a')" -lt "$(line_of 'no-download install')" ]
+  [[ "$(calls)" == *"app-started"* ]]
+}
+
+@test "an interrupted install that cannot be finished is logged and the app still starts" {
+  pending signal-desktop 7.1.0
+  export STUB_AUDIT="The following packages are only half configured" STUB_CONFIGURE_EXIT=1
+  launch signal-desktop -- app
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" == *"dpkg --configure -a"* ]]
+  grep -q "could not finish it; the weekly rebuild replaces the box" "$LOG"
   [[ "$(calls)" == *"app-started"* ]]
 }
 

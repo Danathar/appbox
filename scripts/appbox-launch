@@ -8,10 +8,9 @@
 # /usr/local/share/applications, so it runs every time the app is started from
 # the desktop. Installed at /usr/libexec/appbox/launch.
 #
-# The one rule: COMMAND always runs. Every update step happens in a subshell,
-# and any failure there (no pending download, apt busy, a broken package
-# state, a bug in this script) only means the version already installed
-# starts. The update is retried on the next start.
+# Update failures leave the installed version to start and retry next time.
+# An active installation must finish first, even if it takes a long time:
+# starting during it could run the app with partially replaced files.
 #
 # It never changes files under a running app:
 #   - nothing is installed while PACKAGE itself is running in this box (a second
@@ -80,12 +79,13 @@ running_here() {
 
 apt_opts=(-o "Dir::Cache::archives=${cache}" -o DPkg::Lock::Timeout=20)
 
-# Remove the downloads that are installed now (the app's own and any
-# dependency fetched with it). A download for a version not installed yet,
+# Remove the downloads at or below the installed version: the app's own, any
+# dependency fetched with it, and an older download a newer one overtook
+# before the app was restarted. A download for a version not installed yet,
 # such as the other app's pending update, stays. apt names them
 # NAME_VERSION_ARCH.deb, with an epoch's ":" written as "%3a".
 clean_cache() {
-    local f base name version
+    local f base name version have
     for f in "${cache}"/*.deb; do
         [ -e "${f}" ] || continue
         base="$(basename "${f}" .deb)"
@@ -93,7 +93,8 @@ clean_cache() {
         version="${base#*_}"
         version="${version%_*}"
         version="${version//%3a/:}"
-        [ "$(dpkg-query -W -f '${Version}' "${name}" 2> /dev/null)" = "${version}" ] || continue
+        have="$(dpkg-query -W -f '${Version}' "${name}" 2> /dev/null)" || continue
+        dpkg --compare-versions "${version}" le "${have}" || continue
         sudo -n rm -f "${f}" 2> /dev/null || true
     done
 }
@@ -114,8 +115,9 @@ try_update() {
     if ! flock -n 9; then
         notify "Finishing an update" "$(app_label "${pkg}") opens when it is done."
         if ! flock -w "${APPBOX_LAUNCH_LOCK_WAIT:-120}" 9; then
-            log "an update held the lock too long; starting without updating"
-            return 0
+            log "an update has held the lock a long time; still waiting for it"
+            notify "Still finishing an update" "$(app_label "${pkg}") opens when it is done."
+            flock 9 || return 0
         fi
     fi
 

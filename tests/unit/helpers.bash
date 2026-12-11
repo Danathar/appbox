@@ -68,7 +68,7 @@ setup_sandbox() {
   export STUB_HOSTNAME="testbox"
   export STUB_BOX_EXISTS=1 STUB_BOX_PID="$$" STUB_APP_PID="$$" STUB_OTHER_PID="$NO_SUCH_PID"
   export STUB_RUNNING="" STUB_RUNNING_ELSEWHERE=""
-  unset STUB_RUNNING_AFTER_PULL STUB_RUNNING_AFTER_SLEEP
+  unset STUB_RUNNING_AFTER_PULL STUB_RUNNING_AFTER_SLEEP STUB_INSTALLED_AFTER_SLEEP
   export STUB_BOX_ID="0123456789abcdef0123456789abcdef"
   export STUB_DIGEST="sha256:1111111111111111111111111111111111111111111111111111111111111111"
   export STUB_GIT_PULL=current
@@ -224,6 +224,9 @@ fi
 if [ -f "$STUB_STATE/slept" ] && [ -n "${STUB_RUNNING_AFTER_SLEEP+x}" ]; then
   running="$STUB_RUNNING_AFTER_SLEEP"
 fi
+if [ -f "$STUB_STATE/launcher-started" ]; then
+  running="${STUB_RUNNING_AFTER_LAUNCH:-}"
+fi
 found=1
 IFS='|' read -ra names <<<"${*: -1}"
 for name in "${names[@]}"; do
@@ -343,10 +346,16 @@ if [ "$n" -le "${STUB_NET_DOWN_FOR:-0}" ]; then
 fi
 printf '401'
 S
+  # STUB_INSTALLED_AFTER_SLEEP="PKG VERSION" installs PKG at VERSION when the
+  # sleep stub runs, to fake a launcher that installed it during the wait.
   cat >"$STUBS/sleep" <<'S'
 #!/usr/bin/env bash
 echo "sleep $*" >>"$STUB_CALLS"
 : >"$STUB_STATE/slept"
+if [ -n "${STUB_INSTALLED_AFTER_SLEEP:-}" ]; then
+  read -r pkg version <<<"$STUB_INSTALLED_AFTER_SLEEP"
+  echo "$version" >"$STUB_STATE/installed/$pkg"
+fi
 S
   # Plasma's icon and application caches, refreshed after a rebuild.
   # STUB_DESKTOP_FAIL=1 makes both fail, as with no session bus.
