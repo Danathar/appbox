@@ -143,7 +143,8 @@
 //     subscript; the descriptor variable itself is assigned
 //     (`exec {HOME}>/dev/null`), and so is element 0 (`PATH[0]=x`) and the
 //     variable a nameref names (`declare -n r=HOME; r=/tmp`; a nameref with no
-//     target, or one that names an integer variable, is refused, and so is `for r`
+//     target, one that appends to its target with `+=`, or one that names an integer
+//     variable, is refused, and so is `for r`
 //     when r is a nameref, as each turn points it at the next word). `command`'s own
 //     options do not hide the builtin behind them (`command -p printf -v HOME`).
 //   - git, node, bats or actionlint after a `cd`, `pushd` or `popd` anywhere in
@@ -705,7 +706,7 @@ function namerefNames(segments, outer = []) {
         const args = words.slice(at + 1);
         if (!args.some((a) => /^-[a-zA-Z]*n/.test(a))) continue;
         for (const a of args) {
-            if (!a.startsWith('-') && !a.startsWith('+')) names.add(a.split('=', 1)[0].replace(/\+$/, ''));
+            if (!a.startsWith('-') && !a.startsWith('+')) names.add(a.split('=', 1)[0]);
         }
     }
     return names;
@@ -1883,6 +1884,13 @@ function checkSegment(words, state) {
             }
             if (nameref && eq !== -1) {
                 const target = a.slice(eq + 1);
+                // `declare -n r=HO; declare -n r+=ME` appends to the target's name, and only the piece is seen here.
+                if (a.slice(0, eq).endsWith('+')) {
+                    return block(
+                        `Blocked: \`${cmd} -n ${a}\` appends to the name a reference points at, so this hook cannot know which ` +
+                            `variable a later assignment through it changes. Name the whole target (\`${cmd} -n name=target\`).`
+                    );
+                }
                 if (reachesConfig(target)) return blockConfigReach(`${cmd} -n ${a}`);
                 if (removesSettingsEnv(target)) return blockSettingsEnvOverwrite(`${cmd} -n ${a}`);
                 // `declare -n r=n; r=HOME=5` is arithmetic when n is an integer variable.

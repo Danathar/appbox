@@ -772,9 +772,14 @@ const blocked = [
     ['declare -n r; for r in HOME; do r=/tmp; done; git log -p', /reference with no target/],
     ['f() { local -n r; r=PATH; r=/tmp; }; f; git log -p', /reference with no target/],
     ['command typeset -n r; r=HOME; git log -p', /reference with no target/],
+    // `-n NAME+=` appends to the target's name, so the piece alone says nothing
+    ['declare -n r=HO; declare -n r+=ME; r=/tmp; git log -p', /appends to the name a reference points at/],
+    ['r=HO; declare -n r+=ME; r=/tmp; git log -p', /appends to the name a reference points at/],
+    ['declare -n r=PAT; typeset -n r+=H; r=/tmp; git log -1', /appends to the name a reference points at/],
+    ['f() { local -n r=HO; local -n r+=ME; r=/tmp; }; f; git log -p', /appends to the name a reference points at/],
     // `for` points a nameref at each word in turn
     ['declare -n r=x; for r in HOME; do r=/tmp; done; git log -p', /`for r` over a reference/],
-    ['declare -n r+=x; for r in HOME; do r=/tmp; done; git log -p', /`for r` over a reference/],
+    ['declare -n r+=x; for r in HOME; do r=/tmp; done; git log -p', /appends to the name a reference points at/],
     ['typeset -n r=x; set -- PATH; for r; do r=/tmp; done; git log -1', /over a reference/],
     ['declare -n r=x; y="$(for r in HOME; do r=/tmp; git log -p; done)"', /over a reference/],
     ['declare -n r{,}=x; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
