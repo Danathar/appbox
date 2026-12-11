@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, tokenize } from '../guard-bash.mjs';
+import { OverBudget, startBudget } from '../shell-reader.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -266,6 +267,62 @@ const allowed = [
     // a harmless here-string stays allowed
     'cat <<< "hello"',
     'cat <<< "$(git log -1)"',
+    // integer variables, descriptor variables, substrings and namerefs that name no variable git reads
+    'declare -i n=1; git log -p',
+    'declare -i n; n=5; git log -1',
+    'local -i count=count+1; git log -1',
+    'exec {fd}>/dev/null; git log -1',
+    'x=abc; echo "${x:1:2}"; git log -1',
+    'echo "${HOME:-/tmp}"; git log -1',
+    'echo "${x:=PATH}"; git log -1',
+    'declare -n r=arr; git log -1',
+    'declare -pn r; git log -1',
+    'declare -n -p r; git log -1',
+    'declare -n r=x; for f in a b; do :; done; git log -1',
+    'declare -n r=x; select r in a; do break; done; git log -1',
+    'sleep 0 & wait; git log -1',
+    'sleep 0 & wait $!; git log -1',
+    'sleep 0 & wait -n -p pid; git log -1',
+    'wait -fn -ppid %1; git log -1',
+    'wait -- -p HOME; git log -1',
+    'wait %1 -p HOME; git log -1',
+    'declare -i n; read line; printf -v s x; for f in a b; do :; done; git log -1',
+    'declare -i n; printf n; echo "${n:-1}" "${m:=n}"; git log -1',
+    'declare -ia a; a[0]=1; git log -1',
+    'OPTIND=1; getopts ab opt; git log -1',
+    'arr[0]=x; git log -1',
+    'command -v git',
+    'command -p git log -1',
+    // ln, mv or cp on a line with no cd and no git -C
+    'cp README.md /tmp/x && git log -1',
+    'mv a b; git diff -- README.md',
+    'git log -p -- scripts/cp-thing',
+    // words that only look like an integer declaration or an input builtin's target
+    'grep -i n README.md; read n; git log -1',
+    'declare x=a-i; read x; git log -1',
+    'declare -i n; for f in n; do :; done; git log -1',
+    'declare -i n; select f in n; do break; done; git log -1',
+    'declare -i n; printf %sn x; git log -1',
+    'declare -i n; printf; git log -1',
+    // braces, subscripts and nameref look-alikes that assign nothing
+    'echo x{HOME} {HOME}x; git log -1',
+    'ls a]=b; echo PATH[0]; git log -1',
+    'declare s=a-n; declare t; git log -1',
+    'declare -np r; git log -1',
+    'declare -pn HOME; git log -1',
+    // git's own -C and options without a subcommand are not a folder change
+    'cp a b; git log -C -1',
+    'cp a b; git --no-pager log -1',
+    'cp a b; git --no-pager',
+    // words that only look like an integer or reference name to a looser reading of the declaration
+    'declare -i n; read declare; git log -1',
+    'declare -i n; read -e -i x line; git log -1',
+    'declare -i n; echo x.n[0]=HOME; git log -1',
+    'echo x.PATH[0]=1; git log -1',
+    "declare 'HOME[0]x=1'; git log -1",
+    'declare -n r=x; for declare in a; do :; done; git log -1',
+    'grep -n x README.md; for x in a; do :; done; git log -1',
+    'declare s=a-n; for s in a; do :; done; git log -1',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
@@ -663,6 +720,165 @@ const blocked = [
     ['x=( [ HOME=1 ]=a ); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['declare -a x=([ GIT_CONFIG_COUNT=0 ]=a); git log -1', /overwrites the GIT_CONFIG_\* settings env/],
     ['x[PATH=1]=a; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // an element of PATH or HOME: element 0 is the variable itself
+    ['PATH[0]=10; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['HOME[0]+=/x; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['export PATH[0]=10; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['GIT_CONFIG_COUNT[0]=0; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    // a descriptor variable is assigned the descriptor's number, and its subscript is arithmetic
+    ['exec {HOME}>/dev/null; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    [': {PATH}<<<x; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['exec {PATH[0]}>/dev/null; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['exec {GIT_CONFIG_COUNT}>/dev/null; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    ['exec {a[HOME=7]}>/dev/null; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['exec {a[GIT_CONFIG_COUNT=0]}>/dev/null; git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    // every value an integer variable is given is arithmetic
+    ['declare -i n=HOME=1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['n=PATH=5; typeset -i n; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n; n+=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    ['declare -i n; n=$v; git log -1', /integer variable/],
+    ['declare -i n; n=`echo HOME=1`; git log -1', /integer variable/],
+    ['declare -ai n; n=; git log -1', /integer variable/],
+    ['declare -i n; read n <<< HOME=5; git log -p', /integer variable/],
+    ['declare -i n; read -r x n <<< "1 HOME=5"; git log -p', /integer variable/],
+    ['declare -ia n; read -an <<< HOME=5; git log -p', /integer variable/],
+    ['declare -i REPLY; read <<< HOME=5; git log -p', /integer variable/],
+    ['declare -ia a; mapfile a <<< HOME=5; git log -p', /integer variable/],
+    ['declare -ia MAPFILE; readarray <<< HOME=5; git log -p', /integer variable/],
+    ['declare -i n; printf -v n HOME=5; git log -p', /integer variable/],
+    ['declare -i n; command -p printf -vn HOME=5; git log -p', /integer variable/],
+    ['declare -i n; for n in HOME=5; do :; done; git log -p', /integer variable/],
+    ['declare -i n; select n in HOME=5; do break; done; git log -p', /integer variable/],
+    ['declare -i n; getopts a n; git log -p', /integer variable/],
+    ['declare -i OPTARG; getopts a: o -a HOME=5; git log -p', /integer variable/],
+    ['declare -i n; : ${n:=HOME=5}; git log -p', /integer variable/],
+    ['declare -i n; : "${n=HOME=5}"; git log -p', /integer variable/],
+    ['declare -ia a; : ${a[0]:=HOME=5}; git log -p', /integer variable/],
+    ['declare -i n; r=n; : ${!r:=HOME=5}; git log -p', /integer variable/],
+    ['declare -i n; x="$(read n <<< HOME=5; git log -p)"', /integer variable/],
+    ['declare -i "$v"; n=HOME=5; git log -p', /integer variable/],
+    ['declare -ia a; a[0]=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n[0]; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -ia a; a[1]+=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n; x=$(n=HOME=5; git log -p)', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['OPTIND=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['RANDOM=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['SRANDOM=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['HISTCMD=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    // the offset and length of a substring are arithmetic, also in double quotes
+    ['x=abc; y="${x:HOME=1}"; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['x=abc; echo ${x:0:HOME=1}; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['echo ${x[1]:PATH=1}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['echo ${#x:GIT_CONFIG_COUNT=0}; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    ['echo ${x:${y:HOME=1}}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // a nameref assigns the variable it names
+    ['declare -n r=HOME; r=/tmp; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['typeset -n r=PATH; r=/tmp; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    ['declare -n r=$v; r=/tmp; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    ['declare -n r; r=HOME; r=/tmp; git log -p', /reference with no target/],
+    ['declare -n r; for r in HOME; do r=/tmp; done; git log -p', /reference with no target/],
+    ['f() { local -n r; r=PATH; r=/tmp; }; f; git log -p', /reference with no target/],
+    ['command typeset -n r; r=HOME; git log -p', /reference with no target/],
+    // `-n NAME+=` appends to the target's name, so the piece alone says nothing
+    ['declare -n r=HO; declare -n r+=ME; r=/tmp; git log -p', /appends to the name a reference points at/],
+    ['r=HO; declare -n r+=ME; r=/tmp; git log -p', /appends to the name a reference points at/],
+    ['declare -n r=PAT; typeset -n r+=H; r=/tmp; git log -1', /appends to the name a reference points at/],
+    ['f() { local -n r=HO; local -n r+=ME; r=/tmp; }; f; git log -p', /appends to the name a reference points at/],
+    // `for` points a nameref at each word in turn
+    ['declare -n r=x; for r in HOME; do r=/tmp; done; git log -p', /`for r` over a reference/],
+    ['declare -n r+=x; for r in HOME; do r=/tmp; done; git log -p', /appends to the name a reference points at/],
+    ['typeset -n r=x; set -- PATH; for r; do r=/tmp; done; git log -1', /over a reference/],
+    ['declare -n r=x; y="$(for r in HOME; do r=/tmp; git log -p; done)"', /over a reference/],
+    ['declare -n r{,}=x; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
+    ['declare -n "$v"=x; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
+    // a -p after the first name or `--` is a bad name, and the reference is still made
+    ['declare -n r -p; r=HOME; r=/tmp; git log -p', /reference with no target/],
+    ['declare -n -- -p r; r=HOME; r=/tmp; git log -p', /reference with no target/],
+    // wait -p assigns the process id to the variable it names
+    ['sleep 0 & wait -n -p HOME; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['sleep 0 & wait -npPATH $!; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['sleep 0 & wait -f -n -pXDG_CONFIG_HOME; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['wait -p ok -p HOME -n; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['command wait -n -p GIT_CONFIG_COUNT; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    ['wait -n -p "$v"; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    // `command` options do not hide the builtin behind them
+    ['command -p printf -v HOME 1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['command -- printf -v PATH 1; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['command -p -- read HOME <<< 1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    // ln, mv or cp can turn a folder into a link before cd or git -C enters it
+    ['ln -s /tmp t && cd t && git log -p', /directory change[\s\S]*ln, mv or cp/],
+    ['ln -s /tmp t; cd t; git show HEAD', /directory change/],
+    ['ln -s /tmp t; x="$(cd t && git log -1)"', /directory change/],
+    ['ln -s /tmp t && git -C t log -p -1', /git -C DIR. on a line that also runs ln, mv or cp/],
+    ['mv tests t2; mv out tests; cd tests; git log -p', /directory change/],
+    ['mv tests t2 && mv out tests && cd tests && git diff -- .profile .bashrc', /directory change/],
+    ['rm -rf tests && cp -P out tests && cd tests && git diff -- .profile .bashrc', /directory change/],
+    ['mv tests t2 && mv out tests && git -C tests diff -- .profile .bashrc', /git -C DIR/],
+    ['/bin/ln -s /tmp t && pushd t && git log -1', /directory change/],
+    ['l{n,} -s /tmp t && cd t && git log -1', /directory change|brace/],
+    ['"ln" -s /tmp t && cd t && node --test', /directory change/],
+    ['ln -s /tmp t && git --no-pager -C t log -1', /git -C DIR/],
+    // a reference to an integer variable takes arithmetic too
+    ['declare -i n; declare -n r=n; r=HOME=5; git log -p', /integer variable/],
+    ['declare -n r=OPTIND; r=HOME=5; git log -p', /integer variable/],
+    // a subscripted name is the variable itself, wherever a builtin or reference names it
+    ["printf -v 'PATH[0]' 1; git log -1", /HOME, XDG_CONFIG_HOME or PATH/],
+    ['read HOME[0] <<< x; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -n r=PATH[0]; r=/tmp; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // substring offsets after a two-digit or special parameter
+    ['echo ${10:HOME=1}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['echo ${1:HOME=1}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['echo ${@:HOME=1}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // other spellings of an integer variable filled from input
+    ['declare -i n+=1; read n <<< HOME=5; git log -p', /integer variable/],
+    ['declare -ia n; read -ran <<< HOME=5; git log -p', /integer variable/],
+    ['declare -ia MAPFILE; mapfile <<< HOME=5; git log -p', /integer variable/],
+    ['declare -i REPLY; select x in a; do break; done <<< HOME=5; git log -p', /integer variable/],
+    ['declare -i n; : ${n\\\n:=HOME=5}; git log -p', /integer variable/],
+    // the reason names what was refused
+    ['declare -i "$v"; git log -1', /`declare -i \$v` may give[\s\S]*evaluates it as arithmetic/],
+    ['declare -i n; : ${n:=1}; git log -1', /`\$\{n:=\.\.\.\}` may give/],
+    ['declare -i n; read n; git log -1', /`read n` may give/],
+    ['declare -i n; n=$v; git log -1', /`n=\$v` gives[\s\S]*evaluates it as arithmetic/],
+    // `command` leading options, and a hyphenated program that takes its own -v
+    ['command -pp printf -v HOME 1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['command host/appbox-update -v', /appbox-update/],
+    // nameref options in a group, and a -p that is not an option
+    ['declare -gn r; r=HOME; r=/tmp; git log -p', /reference with no target[\s\S]*declare -n r=name/],
+    ['declare -n r s=a-p; r=HOME; git log -p', /reference with no target/],
+    ['declare -n r=HOME; git log -1', /`declare -n r=HOME` changes/],
+    ['declare -n r=GIT_CONFIG_COUNT; git log -1', /`declare -n r=GIT_CONFIG_COUNT` overwrites/],
+    // ln, mv or cp that only the raw text or a brace form shows
+    ["sh -c 'ln -s /tmp t'; cd t; git log -1", /directory change/],
+    ["sh -c 'echo; ln'; cd tests; git log -1", /directory change/],
+    ['sh -c \'l""n -s /tmp t\'; cd t; git log -1', /directory change/],
+    ["sh -c 'l\\\nn -s /tmp t'; cd t; git log -1", /directory change/],
+    ['echo m{v,}; cd tests && git log -1', /directory change/],
+    ['echo c{p,}; cd tests && git log -1', /directory change/],
+    ['echo ' + '{a,b}'.repeat(12) + '; cd tests && git log -1', /directory change/],
+    ['ln -s /tmp t && git -C t log -1', /reads that folder's repository and configuration, which can make it run a program/],
+    // a value ending in -- or ++ is still a declaration of an integer variable
+    ['declare -i n=x--; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n=x++; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    // an empty integer name is also what `printf -v` with no name gives
+    ["declare -i ''; printf -v", /integer variable/],
+    // every spelling of a reference declaration is read for the loop check
+    ['f() { :; local -n r=x; for r in HOME; do r=/tmp; done; }; f; git log -p', /over a reference/],
+    ['declare -gn r=x; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
+    ['declare -n ref=x; for ref in HOME; do ref=/tmp; done; git log -p', /over a reference/],
+    ['declare -n r=x-; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],
+    ['for r in HOME; do :; done; declare -n r=x+', /over a reference/],
+    // a name holding - is not an option, so the -p after it is not one either
+    ['declare -n s=x-y -p r; r=HOME; r=/tmp; git log -p', /reference with no target/],
+    // a descriptor subscript whose name only shows once the quotes are gone
+    ["exec {a[HO'ME = 7']}>/dev/null; git log -p", /HOME, XDG_CONFIG_HOME or PATH/],
+    // a harmless descriptor subscript does not end the check of the rest of the line
+    ['exec {a[i]}>/dev/null; PATH[0]=10; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // mv at the very start of the line, joined to its operands by ${IFS}
+    ['mv${IFS}out${IFS}tests; cd tests && git log -1', /directory change[\s\S]*ln, mv or cp/],
     ['arr+=([HOME=1]=a); git diff HEAD~1 HEAD', /HOME, XDG_CONFIG_HOME or PATH/],
     ['echo ${x[HOME=1]}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['echo "${x[XDG_CONFIG_HOME=1]}"; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
@@ -709,6 +925,9 @@ const blocked = [
     ['env --chdir=/tmp git log -1', /\(`env -C \/tmp`\)/],
     ['env -C .. node --test .claude/hooks/tests/', /\(`env -C \.\.`\)/],
     ["env -C /tmp sh -c 'git log -1'", /\(`env -C \/tmp`\)/],
+    ['ln -s /tmp t && env -C t git log -p -1', /directory change[\s\S]*ln, mv or cp/],
+    ['mv out tests && env --chdir=tests git log -p -1', /directory change[\s\S]*ln, mv or cp/],
+    ['cp -P out t; env -Ct git log -1', /directory change[\s\S]*ln, mv or cp/],
     // a git diff operand holding a variable can name a file outside the checkout
     ['git diff -- -S "$f"', /holds a variable/],
     ['git diff -Sfoo "$f"', /holds a variable/],
@@ -922,6 +1141,26 @@ test('arithmeticNames reads the names between (( and the paren that closes them,
         // an unclosed subscript is read to the end, and a quote in one does not hide a later (( ))
         ['x[PATH=1', ['PATH']],
         ['echo a["]"; (( HOME = 0 ))', ['HOME']],
+        // the offset and length of a substring are arithmetic, also in double quotes
+        ['echo ${x:HOME=1}', ['HOME']],
+        ['echo ${x:0:HOME=1}', ['HOME']],
+        ['echo "${x:HOME=1}"', ['HOME']],
+        ['echo ${x[i]:HOME=1}', ['HOME', 'i']],
+        ['echo ${x:${y:HOME=1}}', ['y', 'HOME', 'HOME']],
+        // the default-value forms, a plain expansion and single quotes are not
+        ['echo ${x:-HOME} ${x:=HOME} ${x:+HOME} ${x:?HOME} ${x} ${x%HOME}', []],
+        ["echo '${x:HOME=1}'", []],
+        // an unclosed substring is read to the end
+        ['echo ${x:HOME=1', ['HOME']],
+        // only up to the brace that closes the substring, nested braces counted
+        ['echo ${x:1} HOME', []],
+        ['echo {${x:1} HOME', []],
+        ['echo ${x:${y}+HOME=1}', ['y', 'HOME']],
+        // no offset, no names
+        ['echo ${x:1:2} ${Z', []],
+        ['echo HOME ${ }', []],
+        // a subscript that starts with a brace is not an expansion
+        ['x[{HOME}]=1', ['HOME']],
     ]) {
         assert.deepEqual(arithmeticNames(input), names, JSON.stringify(input));
     }
@@ -929,6 +1168,16 @@ test('arithmeticNames reads the names between (( and the paren that closes them,
 
 test('a harmless arithmetic command does not end the check of the rest of the line', () => {
     assert.match(checkCommand('(( i = 1 )); distrobox rm apps')?.reason ?? '', /distrobox rm/);
+});
+
+test('the scans that can each run to the end of the line stop at the time budget', () => {
+    startBudget(-1000);
+    try {
+        assert.throws(() => arithmeticNames('echo ${x:1}'), OverBudget);
+        assert.throws(() => checkCommand('declare -i n; : ${a[0]}; read n'), OverBudget);
+    } finally {
+        startBudget(60 * 60 * 1000);
+    }
 });
 
 test('a refused arithmetic assignment names the command and the variable', () => {
