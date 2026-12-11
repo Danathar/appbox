@@ -136,10 +136,14 @@
 //     (`[[ HOME=7 -eq 7 ]]`, `[[ 1 -lt HOME=7 ]]`), which bash also
 //     evaluates as arithmetic. So are the offset and length of a substring
 //     (`${x:HOME=1}`, `${x:0:HOME=1}`), every value given to an integer
-//     variable (`declare -i n; n=HOME=5`) and a descriptor variable's
+//     variable (`declare -i n; n=HOME=5`, also to an element, and filling one
+//     with read, mapfile, printf -v, for, select, getopts or `${n:=...}` is
+//     refused whatever the value; OPTIND, RANDOM, SRANDOM and HISTCMD are
+//     integer variables already) and a descriptor variable's
 //     subscript; the descriptor variable itself is assigned
 //     (`exec {HOME}>/dev/null`), and so is element 0 (`PATH[0]=x`) and the
-//     variable a nameref names (`declare -n r=HOME; r=/tmp`). `command`'s own
+//     variable a nameref names (`declare -n r=HOME; r=/tmp`; a nameref with no
+//     target is refused). `command`'s own
 //     options do not hide the builtin behind them (`command -p printf -v HOME`).
 //   - git, node, bats or actionlint after a `cd`, `pushd` or `popd` anywhere in
 //     the command line that may leave the checkout: the operand checks resolve
@@ -148,8 +152,8 @@
 //     allowed. On a line that mentions ln, mv or cp every cd,
 //     pushd or popd counts as leaving, and git with `-C` is refused: they can
 //     turn the folder into a link out of the checkout first
-//     (`ln -s /tmp t && cd t`, `mv out tests && git -C tests log -p`). `env -C DIR` (`--chdir`) in front of the command counts as a cd
-//     to DIR.
+//     (`ln -s /tmp t && cd t`, `mv out tests && git -C tests log -p`).
+//     `env -C DIR` (`--chdir`) in front of the command counts as a cd to DIR.
 //   - git, node, bats or actionlint when the session directory the hook is
 //     given (the payload's cwd, kept by the Bash tool from an earlier `cd`) is
 //     outside the checkout. A cd in the same command line does not clear it:
@@ -668,9 +672,13 @@ function integerTestRefusal(segments) {
 // Every value given to an integer variable (`declare -i n`) is arithmetic, so
 // `declare -i n=HOME=1` and `declare -i n; n=HOME=5` assign HOME. The names are
 // collected from the whole line first and every `name=value` word for one is
-// read wherever it stands, so the order the line runs in does not matter.
-function integerNames(segments) {
-    const names = new Set();
+// read wherever it stands, so the order the line runs in does not matter. A
+// substitution inherits the attribute, so the outer line's names are passed in.
+// Bash's own integer variables, which need no declare: `OPTIND=HOME=5` assigns HOME.
+const BUILTIN_INTEGERS = ['HISTCMD', 'OPTIND', 'RANDOM', 'SRANDOM'];
+
+function integerNames(segments, outer = BUILTIN_INTEGERS) {
+    const names = new Set(outer);
     for (const words of segments) {
         const at = words.findIndex((x) => x === 'declare' || x === 'typeset' || x === 'local');
         if (at === -1) continue;
@@ -679,10 +687,68 @@ function integerNames(segments) {
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
             const eq = a.indexOf('=');
-            names.add(eq === -1 ? a : a.slice(0, eq));
+            names.add(variableName(eq === -1 ? a : a.slice(0, eq)));
         }
     }
     return names;
+}
+
+/** `n`, `n+` and `n[0]` all assign the variable n. */
+function variableName(word) {
+    const open = word.indexOf('[');
+    return open === -1 ? word.replace(/\+$/, '') : word.slice(0, open);
+}
+
+// Builtins that assign a variable from input the hook does not read as a
+// `name=value` word, and the variable each assigns without naming it.
+const INPUT_ASSIGNERS = new Map([
+    ['read', 'REPLY'],
+    ['mapfile', 'MAPFILE'],
+    ['readarray', 'MAPFILE'],
+    ['printf', null],
+    ['for', null],
+    ['select', 'REPLY'],
+    ['getopts', 'OPTARG'],
+]);
+
+/** The first integer variable these words fill from input, or undefined. */
+function filledInteger(words, integers) {
+    const at = words.findIndex((x) => INPUT_ASSIGNERS.has(basename(x)));
+    if (at === -1) return undefined;
+    const cmd = basename(words[at]);
+    let operands = words.slice(at + 1);
+    if (cmd === 'for' || cmd === 'select') operands = operands.slice(0, 1);
+    if (cmd === 'printf') {
+        if (!operands[0]?.startsWith('-v')) return undefined;
+        operands = [operands[0] === '-v' ? (operands[1] ?? '') : operands[0].slice(2)];
+    }
+    // `read -an` attaches the array name to its option
+    const names = operands.map((a) => variableName(a.replace(/^-[a-zA-Z]*?a(?=.)/, '')));
+    return [...names, INPUT_ASSIGNERS.get(cmd)].find((name) => integers.has(name));
+}
+
+/** The first integer variable a `${name=word}` or `${name:=word}` assigns, or undefined. */
+function defaultedInteger(command, integers) {
+    const text = command.replace(/\\\n/g, '');
+    for (const m of text.matchAll(/\$\{(!?)([A-Za-z_][A-Za-z0-9_]*)/g)) {
+        let j = m.index + m[0].length;
+        if (text[j] === '[') {
+            // each call can scan to the end of the text
+            spend();
+            j = subscriptEnd(text, j) + 1;
+        }
+        if (text[j] === ':') j++;
+        // `${!r:=x}` assigns whatever r names, which may be an integer variable
+        if (text[j] === '=' && (m[1] || integers.has(m[2]))) return m[2];
+    }
+    return undefined;
+}
+
+function blockIntegerInput(what) {
+    return block(
+        `Blocked: \`${what}\` may give an integer variable (\`declare -i\`) a value this hook cannot read, ` +
+            'and bash evaluates it as arithmetic, which can assign any variable. Use a variable without -i.'
+    );
 }
 
 // A descriptor variable (`exec {HOME}>/dev/null`, `: {PATH}<<<x`) is assigned
@@ -692,12 +758,19 @@ function integerNames(segments) {
 const DESCRIPTOR_VARIABLE = /^\{([A-Za-z_][A-Za-z0-9_]*)(?:\[([\s\S]*)\])?\}$/;
 
 /** The refusal for an integer variable's value or a descriptor variable that git would see, or null. */
-function assignedArithmeticRefusal(segments) {
-    const integers = integerNames(segments);
+function assignedArithmeticRefusal(command, segments, integers) {
+    const unread = [...integers].find((name) => /[$`]/.test(name));
+    if (unread !== undefined) return blockIntegerInput(`declare -i ${unread}`);
+    const defaulted = defaultedInteger(command, integers);
+    if (defaulted !== undefined) return blockIntegerInput(`\${${defaulted}:=...}`);
     for (const words of segments) {
+        const filled = filledInteger(words, integers);
+        if (filled !== undefined) return blockIntegerInput(words.join(' '));
         for (const word of words) {
-            const eq = word.indexOf('=');
-            if (eq > 0 && isAssignment(word) && integers.has(word.slice(0, eq).replace(/\+$/, ''))) {
+            // `name=value`, `name+=value` or `name[sub]=value`
+            const assigned = /^([A-Za-z_][A-Za-z0-9_]*)(?=[+=[])/.exec(word);
+            const eq = !assigned ? -1 : isAssignment(word) ? word.indexOf('=') : word.search(/(?<=\]\+?)=/);
+            if (eq > 0 && integers.has(assigned[1])) {
                 const value = word.slice(eq + 1);
                 // a value with an expansion, or an empty one that may open a `(...)` list, cannot be read here
                 if (value === '' || /[$`]/.test(value)) {
@@ -1672,7 +1745,7 @@ function checkSegment(words, state) {
                           : a.startsWith('--chdir=')
                             ? a.slice(8)
                             : undefined;
-                if (chdir !== undefined && leavesCheckout(['cd', chdir], false)) {
+                if (chdir !== undefined && (state.linking || leavesCheckout(['cd', chdir], false))) {
                     state = Object.assign(Object.create(state), { cwdLeft: `env -C ${chdir}` });
                 }
                 if (['-u', '--unset', '-C', '--chdir', '-a', '--argv0'].includes(a)) {
@@ -1760,7 +1833,15 @@ function checkSegment(words, state) {
                 return blockSettingsEnvRemoval([cmd, ...flags, a].join(' '));
             }
             // `declare -n r=HOME; r=/tmp` assigns HOME through the reference.
-            if (cmd !== 'export' && eq !== -1 && args.some((o) => /^-[a-zA-Z]*n/.test(o))) {
+            const nameref = cmd !== 'export' && cmd !== 'readonly' && args.some((o) => /^-[a-zA-Z]*n/.test(o));
+            // With no target here, a later `r=HOME` or `for r in HOME` picks one. -p only prints.
+            if (nameref && eq === -1 && !args.some((o) => /^-[a-zA-Z]*p/.test(o))) {
+                return block(
+                    `Blocked: \`${cmd} -n ${a}\` makes a reference with no target, so this hook cannot know which variable ` +
+                        `a later assignment through it changes. Name the target (\`${cmd} -n ${a}=name\`).`
+                );
+            }
+            if (nameref && eq !== -1) {
                 const target = a.slice(eq + 1);
                 if (reachesConfig(target)) return blockConfigReach(`${cmd} -n ${a}`);
                 if (removesSettingsEnv(target)) return blockSettingsEnvOverwrite(`${cmd} -n ${a}`);
@@ -1940,7 +2021,9 @@ export function checkCommand(command, outer = {}) {
     }
     const integerTest = integerTestRefusal(segments);
     if (integerTest) return integerTest;
-    const assigned = assignedArithmeticRefusal(segments);
+    // Kept on the state too: `declare -i n; x="$(read n; git log -1)"`.
+    state.integers = integerNames(segments, outer.integers);
+    const assigned = assignedArithmeticRefusal(command, segments, state.integers);
     if (assigned) return assigned;
     for (const sub of subs) {
         const r = checkCommand(sub, state);

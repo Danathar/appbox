@@ -134,7 +134,10 @@ features is blocked.
   an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt` or `-ge` inside `[[ ]]`,
   such as `[[ HOME=7 -eq 7 ]]`, the offset or length of a substring such as
   `${x:HOME=1}`, or a value given to an integer variable (`declare -i n;
-  n=HOME=5`). A descriptor variable such as `exec {HOME}>/dev/null`, an
+  n=HOME=5`). Filling an integer variable with `read`, `mapfile`,
+  `printf -v`, `for`, `select`, `getopts` or `${n:=...}` is refused whatever
+  the value (bash's own `OPTIND`, `RANDOM`, `SRANDOM` and `HISTCMD` count as
+  integer variables), and so is a nameref with no target (`declare -n r`). A descriptor variable such as `exec {HOME}>/dev/null`, an
   element such as `PATH[0]=x`, a nameref such as `declare -n r=HOME`, and
   `printf -v` or `read` behind `command -p` are refused too.
   A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
