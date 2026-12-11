@@ -266,6 +266,22 @@ const allowed = [
     // a harmless here-string stays allowed
     'cat <<< "hello"',
     'cat <<< "$(git log -1)"',
+    // integer variables, descriptor variables, substrings and namerefs that name no variable git reads
+    'declare -i n=1; git log -p',
+    'declare -i n; n=5; git log -1',
+    'local -i count=count+1; git log -1',
+    'exec {fd}>/dev/null; git log -1',
+    'x=abc; echo "${x:1:2}"; git log -1',
+    'echo "${HOME:-/tmp}"; git log -1',
+    'echo "${x:=PATH}"; git log -1',
+    'declare -n r=arr; git log -1',
+    'arr[0]=x; git log -1',
+    'command -v git',
+    'command -p git log -1',
+    // ln, mv or cp on a line with no cd and no git -C
+    'cp README.md /tmp/x && git log -1',
+    'mv a b; git diff -- README.md',
+    'git log -p -- scripts/cp-thing',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
@@ -663,6 +679,55 @@ const blocked = [
     ['x=( [ HOME=1 ]=a ); git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['declare -a x=([ GIT_CONFIG_COUNT=0 ]=a); git log -1', /overwrites the GIT_CONFIG_\* settings env/],
     ['x[PATH=1]=a; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // an element of PATH or HOME: element 0 is the variable itself
+    ['PATH[0]=10; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['HOME[0]+=/x; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['export PATH[0]=10; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['GIT_CONFIG_COUNT[0]=0; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    // a descriptor variable is assigned the descriptor's number, and its subscript is arithmetic
+    ['exec {HOME}>/dev/null; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    [': {PATH}<<<x; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['exec {PATH[0]}>/dev/null; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['exec {GIT_CONFIG_COUNT}>/dev/null; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    ['exec {a[HOME=7]}>/dev/null; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['exec {a[GIT_CONFIG_COUNT=0]}>/dev/null; git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    // every value an integer variable is given is arithmetic
+    ['declare -i n=HOME=1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n; n=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['n=PATH=5; typeset -i n; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['declare -i n; n+=HOME=5; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    ['declare -i n; n=$v; git log -1', /integer variable/],
+    ['declare -i n; n=`echo HOME=1`; git log -1', /integer variable/],
+    ['declare -ai n; n=; git log -1', /integer variable/],
+    // the offset and length of a substring are arithmetic, also in double quotes
+    ['x=abc; y="${x:HOME=1}"; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['x=abc; echo ${x:0:HOME=1}; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['echo ${x[1]:PATH=1}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['echo ${#x:GIT_CONFIG_COUNT=0}; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    ['echo ${x:${y:HOME=1}}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // a nameref assigns the variable it names
+    ['declare -n r=HOME; r=/tmp; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['typeset -n r=PATH; r=/tmp; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p', /overwrites the GIT_CONFIG_\* settings env/],
+    ['declare -n r=$v; r=/tmp; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
+    // `command` options do not hide the builtin behind them
+    ['command -p printf -v HOME 1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['command -- printf -v PATH 1; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['command -p -- read HOME <<< 1; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    // ln, mv or cp can turn a folder into a link before cd or git -C enters it
+    ['ln -s /tmp t && cd t && git log -p', /directory change[\s\S]*ln, mv or cp/],
+    ['ln -s /tmp t; cd t; git show HEAD', /directory change/],
+    ['ln -s /tmp t; x="$(cd t && git log -1)"', /directory change/],
+    ['ln -s /tmp t && git -C t log -p -1', /git -C DIR. on a line that also runs ln, mv or cp/],
+    ['mv tests t2; mv out tests; cd tests; git log -p', /directory change/],
+    ['mv tests t2 && mv out tests && cd tests && git diff -- .profile .bashrc', /directory change/],
+    ['rm -rf tests && cp -P out tests && cd tests && git diff -- .profile .bashrc', /directory change/],
+    ['mv tests t2 && mv out tests && git -C tests diff -- .profile .bashrc', /git -C DIR/],
+    ['/bin/ln -s /tmp t && pushd t && git log -1', /directory change/],
+    ['l{n,} -s /tmp t && cd t && git log -1', /directory change|brace/],
+    ['"ln" -s /tmp t && cd t && node --test', /directory change/],
+    ['ln -s /tmp t && git --no-pager -C t log -1', /git -C DIR/],
     ['arr+=([HOME=1]=a); git diff HEAD~1 HEAD', /HOME, XDG_CONFIG_HOME or PATH/],
     ['echo ${x[HOME=1]}; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['echo "${x[XDG_CONFIG_HOME=1]}"; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
@@ -922,6 +987,17 @@ test('arithmeticNames reads the names between (( and the paren that closes them,
         // an unclosed subscript is read to the end, and a quote in one does not hide a later (( ))
         ['x[PATH=1', ['PATH']],
         ['echo a["]"; (( HOME = 0 ))', ['HOME']],
+        // the offset and length of a substring are arithmetic, also in double quotes
+        ['echo ${x:HOME=1}', ['HOME']],
+        ['echo ${x:0:HOME=1}', ['HOME']],
+        ['echo "${x:HOME=1}"', ['HOME']],
+        ['echo ${x[i]:HOME=1}', ['HOME', 'i']],
+        ['echo ${x:${y:HOME=1}}', ['y', 'HOME', 'HOME']],
+        // the default-value forms, a plain expansion and single quotes are not
+        ['echo ${x:-HOME} ${x:=HOME} ${x:+HOME} ${x:?HOME} ${x} ${x%HOME}', []],
+        ["echo '${x:HOME=1}'", []],
+        // an unclosed substring is read to the end
+        ['echo ${x:HOME=1', ['HOME']],
     ]) {
         assert.deepEqual(arithmeticNames(input), names, JSON.stringify(input));
     }

@@ -132,7 +132,11 @@ features is blocked.
   variable, `getopts`, `let` and arithmetic such as `(( HOME = 1 ))`, also
   inside an array subscript such as `x[HOME=1]=a` or `x=([HOME=1]=a)`, or in
   an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt` or `-ge` inside `[[ ]]`,
-  such as `[[ HOME=7 -eq 7 ]]`.
+  such as `[[ HOME=7 -eq 7 ]]`, the offset or length of a substring such as
+  `${x:HOME=1}`, or a value given to an integer variable (`declare -i n;
+  n=HOME=5`). A descriptor variable such as `exec {HOME}>/dev/null`, an
+  element such as `PATH[0]=x`, a nameref such as `declare -n r=HOME`, and
+  `printf -v` or `read` behind `command -p` are refused too.
   A `git` command run after overwriting the `GIT_CONFIG_*` settings variables
   is refused too.
 - **Configuration removal:** `unset`, `export -n`, `+x`, `env -u`, `env -i`,
@@ -143,7 +147,10 @@ features is blocked.
   command line where `cd`, `pushd` or `popd` may leave the checkout, as in
   `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
   are not refused for this. `env -C DIR` (or `--chdir`) counts as a `cd` to
-  DIR, so `env -C /tmp git diff -- x README.md` is refused. They are also
+  DIR, so `env -C /tmp git diff -- x README.md` is refused. On a line that
+  also runs `ln`, `mv` or `cp`, every `cd`, `pushd` or `popd` counts as
+  leaving and `git -C` is refused, because those can turn the folder into a
+  link out of the checkout first, as in `ln -s /tmp t && cd t && git log -p`. They are also
   refused when the Bash session itself already sits outside the checkout
   after a `cd` made in an earlier call; run `cd "$CLAUDE_PROJECT_DIR"` on its
   own first.
