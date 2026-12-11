@@ -143,7 +143,7 @@
 //     subscript; the descriptor variable itself is assigned
 //     (`exec {HOME}>/dev/null`), and so is element 0 (`PATH[0]=x`) and the
 //     variable a nameref names (`declare -n r=HOME; r=/tmp`; a nameref with no
-//     target is refused). `command`'s own
+//     target, or one that names an integer variable, is refused). `command`'s own
 //     options do not hide the builtin behind them (`command -p printf -v HOME`).
 //   - git, node, bats or actionlint after a `cd`, `pushd` or `popd` anywhere in
 //     the command line that may leave the checkout: the operand checks resolve
@@ -1845,6 +1845,8 @@ function checkSegment(words, state) {
                 const target = a.slice(eq + 1);
                 if (reachesConfig(target)) return blockConfigReach(`${cmd} -n ${a}`);
                 if (removesSettingsEnv(target)) return blockSettingsEnvOverwrite(`${cmd} -n ${a}`);
+                // `declare -n r=n; r=HOME=5` is arithmetic when n is an integer variable.
+                if (state.integers.has(variableName(target))) return blockIntegerInput(`${cmd} -n ${a}`);
             }
         }
     }
