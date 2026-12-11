@@ -774,6 +774,7 @@ const blocked = [
     ['command typeset -n r; r=HOME; git log -p', /reference with no target/],
     // `for` points a nameref at each word in turn
     ['declare -n r=x; for r in HOME; do r=/tmp; done; git log -p', /`for r` over a reference/],
+    ['declare -n r+=x; for r in HOME; do r=/tmp; done; git log -p', /`for r` over a reference/],
     ['typeset -n r=x; set -- PATH; for r; do r=/tmp; done; git log -1', /over a reference/],
     ['declare -n r=x; y="$(for r in HOME; do r=/tmp; git log -p; done)"', /over a reference/],
     ['declare -n r{,}=x; for r in HOME; do r=/tmp; done; git log -p', /over a reference/],

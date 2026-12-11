@@ -705,7 +705,7 @@ function namerefNames(segments, outer = []) {
         const args = words.slice(at + 1);
         if (!args.some((a) => /^-[a-zA-Z]*n/.test(a))) continue;
         for (const a of args) {
-            if (!a.startsWith('-') && !a.startsWith('+')) names.add(a.split('=', 1)[0]);
+            if (!a.startsWith('-') && !a.startsWith('+')) names.add(a.split('=', 1)[0].replace(/\+$/, ''));
         }
     }
     return names;
