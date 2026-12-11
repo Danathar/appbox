@@ -37,6 +37,11 @@ Two ordering rules follow from this:
   export), merge the image change first, wait for the `build-appbox` run on
   `main` to go green, and only then merge the ini change. Otherwise a machine
   can recreate with the new ini and the old image, and the export fails.
+  Open the ini change as a ready pull request, not a draft, with a line
+  `Depends-on: #N` naming the image change's pull request. The hive keeps it
+  `blocked` until #N merges. Before it merges, check that #N's `build-appbox`
+  run on `main` is green; the hive does not wait for that run yet
+  (hivecommons/hive#23095).
 - A change to a unit file is not live until each machine reloads systemd.
   Say so in the PR so the owner knows to run it on every machine.
 
