@@ -138,7 +138,9 @@ features is blocked.
   `printf -v`, `for`, `select`, `getopts` or `${n:=...}` is refused whatever
   the value (bash's own `OPTIND`, `RANDOM`, `SRANDOM` and `HISTCMD` count as
   integer variables), and so is a nameref with no target (`declare -n r`) or
-  one that points at an integer variable (`declare -n r=OPTIND`). A descriptor variable such as `exec {HOME}>/dev/null`, an
+  one that points at an integer variable (`declare -n r=OPTIND`), and `for r`
+  when `r` is a nameref, which points it at each word in turn. `wait -p HOME`
+  assigns too. A descriptor variable such as `exec {HOME}>/dev/null`, an
   element such as `PATH[0]=x`, a nameref such as `declare -n r=HOME`, and
   `printf -v` or `read` behind `command -p` are refused too.
   A `git` command run after overwriting the `GIT_CONFIG_*` settings variables

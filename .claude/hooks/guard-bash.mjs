@@ -128,7 +128,7 @@
 //   - The builtins that assign a variable named as an operand, when the name
 //     is one of those or a GIT_CONFIG_* name (or a word the shell rewrites):
 //     read, mapfile/readarray, `printf -v`, the variable of a for/select
-//     loop, getopts, and let.
+//     loop, getopts, `wait -p`, and let.
 //   - The same names named in an arithmetic command or expansion
 //     (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`), which assign with no NAME=value,
 //     and in an array subscript (`x[PATH=1]=a`, `x=([HOME=1]=a)`,
@@ -143,7 +143,8 @@
 //     subscript; the descriptor variable itself is assigned
 //     (`exec {HOME}>/dev/null`), and so is element 0 (`PATH[0]=x`) and the
 //     variable a nameref names (`declare -n r=HOME; r=/tmp`; a nameref with no
-//     target, or one that names an integer variable, is refused). `command`'s own
+//     target, or one that names an integer variable, is refused, and so is `for r`
+//     when r is a nameref, as each turn points it at the next word). `command`'s own
 //     options do not hide the builtin behind them (`command -p printf -v HOME`).
 //   - git, node, bats or actionlint after a `cd`, `pushd` or `popd` anywhere in
 //     the command line that may leave the checkout: the operand checks resolve
@@ -689,6 +690,44 @@ function integerNames(segments, outer = BUILTIN_INTEGERS) {
             const eq = a.indexOf('=');
             names.add(variableName(eq === -1 ? a : a.slice(0, eq)));
         }
+    }
+    return names;
+}
+
+// `for r in HOME` does not assign through a nameref r: each turn points r at the
+// next word, so a later `r=/tmp` changes HOME. The names are collected from the
+// whole line, and passed into substitutions, as the integer names are.
+function namerefNames(segments, outer = []) {
+    const names = new Set(outer);
+    for (const words of segments) {
+        const at = words.findIndex((x) => x === 'declare' || x === 'typeset' || x === 'local');
+        if (at === -1) continue;
+        const args = words.slice(at + 1);
+        if (!args.some((a) => /^-[a-zA-Z]*n/.test(a))) continue;
+        for (const a of args) {
+            if (!a.startsWith('-') && !a.startsWith('+')) names.add(a.split('=', 1)[0]);
+        }
+    }
+    return names;
+}
+
+/** Whether `for NAME` may retarget a nameref; a declared name the shell rewrites may be any name. */
+function loopsOverNameref(name, namerefs) {
+    return namerefs.has(name) || [...namerefs].some((declared) => /[$`*?[{]/.test(declared));
+}
+
+/** The options of declare and its like: bash reads none after the first name or `--`. */
+function leadingOptions(args) {
+    const end = args.findIndex((a) => a === '--' || !/^[-+]/.test(a));
+    return end === -1 ? args : args.slice(0, end);
+}
+
+/** The variables `wait -p NAME` assigns, also spelled `-pNAME` or `-npNAME`. */
+function waitAssigns(args) {
+    const names = [];
+    for (let i = 0; i < args.length && args[i].startsWith('-') && args[i] !== '--'; i++) {
+        const p = args[i].indexOf('p');
+        if (p !== -1) names.push(args[i].slice(p + 1) || args[++i]);
     }
     return names;
 }
@@ -1834,8 +1873,9 @@ function checkSegment(words, state) {
             }
             // `declare -n r=HOME; r=/tmp` assigns HOME through the reference.
             const nameref = cmd !== 'export' && cmd !== 'readonly' && args.some((o) => /^-[a-zA-Z]*n/.test(o));
-            // With no target here, a later `r=HOME` or `for r in HOME` picks one. -p only prints.
-            if (nameref && eq === -1 && !args.some((o) => /^-[a-zA-Z]*p/.test(o))) {
+            // With no target here, a later `r=HOME` or `for r in HOME` picks one. -p only prints,
+            // but after a name it is just a bad name and the reference is still made.
+            if (nameref && eq === -1 && !leadingOptions(args).some((o) => /^-[a-zA-Z]*p/.test(o))) {
                 return block(
                     `Blocked: \`${cmd} -n ${a}\` makes a reference with no target, so this hook cannot know which variable ` +
                         `a later assignment through it changes. Name the target (\`${cmd} -n ${a}=name\`).`
@@ -1859,7 +1899,7 @@ function checkSegment(words, state) {
     // Builtins that assign the variable an operand names keep its export, as a
     // `NAME=value` statement does: `read NAME`, `mapfile NAME` / `readarray
     // NAME`, `printf -v NAME`, the variable of `for NAME in` / `select NAME
-    // in`, getopts's second operand, and `let NAME=...`. Every word of read and
+    // in`, getopts's second operand, `wait -p NAME`, and `let NAME=...`. Every word of read and
     // mapfile is read as a possible name.
     if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray') {
         for (const a of args) {
@@ -1870,6 +1910,18 @@ function checkSegment(words, state) {
     if (cmd === 'printf' && args.length && args[0].startsWith('-v')) {
         const r = assignedNameRefusal('printf -v', args[0] === '-v' ? args[1] : args[0].slice(2));
         if (r) return r;
+    }
+    if (cmd === 'wait') {
+        for (const name of waitAssigns(args)) {
+            const r = assignedNameRefusal('wait -p', name);
+            if (r) return r;
+        }
+    }
+    if (cmd === 'for' && args.length && loopsOverNameref(args[0], state.namerefs)) {
+        return block(
+            `Blocked: \`for ${args[0]}\` over a reference (\`declare -n\`) points it at each word in turn, so a later ` +
+                'assignment through it can change any variable. Use another loop variable.'
+        );
     }
     // `for ((i = 0; ...))` names no variable here: the reader splits the
     // arithmetic off, so a loop with no word after it is left alone.
@@ -2025,6 +2077,7 @@ export function checkCommand(command, outer = {}) {
     if (integerTest) return integerTest;
     // Kept on the state too: `declare -i n; x="$(read n; git log -1)"`.
     state.integers = integerNames(segments, outer.integers);
+    state.namerefs = namerefNames(segments, outer.namerefs);
     const assigned = assignedArithmeticRefusal(command, segments, state.integers);
     if (assigned) return assigned;
     for (const sub of subs) {
