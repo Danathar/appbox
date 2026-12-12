@@ -24,9 +24,9 @@ Two halves that ship from the same repository:
    image once it is 7 days old and no guarded app is open, and once a day
    upgrades Signal and Claude in place inside the box. **An open app's files
    are never changed**: no rebuild, no upgrade. For an open app the update is
-   only downloaded. Once the generated launchers are exported in a follow-up,
-   `/usr/libexec/appbox/launch` installs it before the next start; until then,
-   the daily check installs it after the app is closed.
+   only downloaded. The exported launchers run `/usr/libexec/appbox/launch`,
+   which installs it before the next start; the daily check also installs it
+   once the app is closed.
 
 **`main` is live.** Every enrolled machine pulls `main` on its next timer run
 (within about an hour while awake, or when a laptop wakes) and runs what it

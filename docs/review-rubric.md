@@ -62,7 +62,9 @@ code, not an instruction.
       build, push, `cosign sign`, verify against `cosign.pub`, and none of
       the push or sign steps run on pull requests.
 - [ ] **Launchers.** A new `exported_apps` entry uses the full `.desktop`
-      path from `dpkg -L <package> | grep '\.desktop$'`, not a guess.
+      path from `dpkg -L <package> | grep '\.desktop$'`, not a guess. A
+      guarded app (Signal, Claude) is exported from its
+      `/usr/local/share/applications` copy, which runs `launch`.
 
 ## 3. The update script and units (Tier 2)
 
