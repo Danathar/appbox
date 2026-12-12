@@ -28,7 +28,10 @@ stays on ghcr, so machines keep working meanwhile. Move appbox to Ubuntu
    dependency errors. Each `fetch_key` fingerprint stays as it is unless the
    vendor's own docs show a new one.
 5. Check that every `.desktop` path in `exported_apps` (`distrobox.ini`,
-   `hosts/*.ini`) still exists in the new image.
+   `hosts/*.ini`) still exists in the new image. Skip the paths under
+   `/usr/local/share/applications`: `make-launchers` writes those at every
+   box start, so they are not in the image. Instead check that
+   `make-launchers` still produces them.
 
 This is a Tier 2 change. In the PR state the machine impact: machines pick
 up the new release at their next weekly recreate, app data in `~/.config`
