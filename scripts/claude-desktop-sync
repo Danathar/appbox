@@ -9,8 +9,8 @@
 # while the app is closed, or by launch just before the app starts.
 #
 # On every start, after that, it also runs make-launchers, which writes the
-# launchers with Exec through /usr/libexec/appbox/launch. A follow-up to
-# distrobox.ini will export them after the new image is built.
+# launchers with Exec through /usr/libexec/appbox/launch.
+# distrobox.ini exports them.
 # That is quick and changes no package.
 #
 # distrobox-init runs with errexit, so this must always exit 0: a failure here
