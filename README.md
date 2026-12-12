@@ -137,7 +137,7 @@ lock the launcher also takes, after checking again that the app is still
 closed, so an app started meanwhile waits a few seconds ("Finishing an
 update") instead of starting on a half-installed package.
 
-**Install on launch (after the launcher export follow-up).** The generated
+**Install on launch.** The generated
 Signal and Claude launchers run
 `/usr/libexec/appbox/launch` (from `scripts/appbox-launch`) before the app.
 If an update was downloaded for that app, it installs it (a few seconds, with
@@ -151,16 +151,17 @@ weekly rebuild instead when the update would also change shared packages
 while the other app is open. Its log is `~/.local/state/appbox/launch.log`.
 The launchers themselves are written at every box start by
 `/usr/libexec/appbox/make-launchers` into `/usr/local/share/applications`,
-with the vendor's file names. A follow-up must change `distrobox.ini` to
-export them after the new image is built. Until then, the vendor launchers
-are exported, and a downloaded update installs on the daily check after the
-app is closed. The ready notification says which path applies.
+with the vendor's file names, and `distrobox.ini` exports them. A box
+created from an older image still exports the vendor launchers; there a
+downloaded update installs on the daily check after the app is closed, until
+the box is recreated from the new image. The ready notification says which
+path applies.
 
 | Situation                                  | What happens                                                   | Notification                                                        |
 | ------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------- |
 | New Signal or Claude version, app closed   | Upgraded in place by the daily app check                       | None (see the journal)                                              |
-| New version, app open                      | Downloaded; installed on the daily check after closing, or on the next start once the new launchers are exported | "Signal 8.x is ready" / "Claude 4.x is ready", once per new version |
-| You start an app with an update downloaded (after launcher export) | Installed, then the new version starts                  | "Installing the Signal update" / "Installing the Claude update"     |
+| New version, app open                      | Downloaded; installed on the daily check after closing, or on the next start | "Signal 8.x is ready" / "Claude 4.x is ready", once per new version |
+| You start an app with an update downloaded | Installed, then the new version starts                  | "Installing the Signal update" / "Installing the Claude update"     |
 | Box is 7+ days old, an app is open         | Rebuild skipped, retried every 15 minutes                      | "Weekly apps update is waiting", once                               |
 | Box is 14+ days old, an app is open        | Rebuild still skipped                                          | "apps box is N days old", once a day                                |
 | Rebuild starts / finishes                  | Box rebuilt (about a minute; launchers do not work meanwhile)  | "Updating the apps box", then "apps box updated"                    |
@@ -274,7 +275,9 @@ stays on ghcr. To upgrade:
 3. Recreate the box. App data lives in `~/.config`, so nothing is lost.
 
 To roll back after a bad update, point `image=` in `distrobox.ini` at an older
-dated tag and recreate.
+dated tag and recreate. A tag built before #204 has no `make-launchers`, so
+also point `exported_apps` back at the vendor launchers in
+`/usr/share/applications`.
 
 ## Verifying the image
 

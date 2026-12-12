@@ -116,9 +116,12 @@ hand: `git -C ~/claude/appbox fetch && git -C ~/claude/appbox reset --hard origi
 - **Bad image:** `git revert` and let CI rebuild. To roll a machine back right
   away, point `image=` at an older dated tag (`ghcr.io/danathar/appbox:YYYYMMDD`)
   in that machine's ini, quit the apps, and run `host/appbox-update --force`.
+ If that tag was built before #204 it has no `make-launchers`, so also point
+  `exported_apps` back at the vendor launchers in `/usr/share/applications`
+  for that machine, or the exported Signal and Claude launchers will not exist.
 - **Bad app version:** an older image doesn't pin Signal or Claude, because
   the daily check upgrades closed apps from the vendor repos, and the new
-  launcher can install a downloaded update at app start once exported. To hold
+  launcher can install a downloaded update at app start. To hold
   one back on a machine, downgrade it and hold it in the box
   (`sudo apt-get install --allow-downgrades <pkg>=<version>`, then
   `sudo apt-mark hold <pkg>`). The hold lasts until the next rebuild. Signal

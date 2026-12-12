@@ -174,9 +174,12 @@ From [working-on-the-repo.md](working-on-the-repo.md#undoing-a-bad-change):
 - **Bad image:** revert and let CI rebuild. To roll one machine back now,
   point `image=` at an older dated tag (`ghcr.io/danathar/appbox:YYYYMMDD`)
   in that machine's ini, quit the apps, and run `host/appbox-update --force`.
+ If that tag was built before #204 it has no `make-launchers`, so also point
+  `exported_apps` back at the vendor launchers in `/usr/share/applications`
+  for that machine, or the exported Signal and Claude launchers will not exist.
 - **Bad app version:** an older image does not pin Signal or Claude, because
   the daily check upgrades closed apps, and the new launcher can install a
-  downloaded update at app start once exported. Hold one back in the box with
+  downloaded update at app start. Hold one back in the box with
   `sudo apt-get install --allow-downgrades <pkg>=<version>` then
   `sudo apt-mark hold <pkg>`; the hold lasts until the next rebuild. Signal
   cannot go below the version that last wrote its database.
