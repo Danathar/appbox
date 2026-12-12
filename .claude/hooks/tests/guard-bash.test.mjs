@@ -802,6 +802,9 @@ const blocked = [
     ['sleep 0 & wait -npPATH $!; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['sleep 0 & wait -f -n -pXDG_CONFIG_HOME; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['wait -p ok -p HOME -n; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    // with no job to wait for, wait -p leaves the name unset, which changes PATH too
+    ['wait -p PATH; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
+    ['wait -fnp PATH; git log -1', /HOME, XDG_CONFIG_HOME or PATH/],
     ['command wait -n -p GIT_CONFIG_COUNT; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
     ['wait -n -p "$v"; git log -1', /overwrites the GIT_CONFIG_\* settings env/],
     // `command` options do not hide the builtin behind them
