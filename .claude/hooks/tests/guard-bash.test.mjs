@@ -51,6 +51,11 @@ const allowed = [
     'sh -n scripts/claude-desktop-sync',
     'shellcheck scripts/appbox-launch scripts/appbox-make-launchers',
     'bash -n scripts/appbox-launch',
+    // hosts/*.env are plain settings, and a public key is public
+    'shellcheck hosts/laptop.env',
+    'bash -n hosts/laptop.env',
+    'shellcheck cosign.pub',
+    "bash -c 'echo .env'",
     'sh -n scripts/appbox-make-launchers',
     'cat scripts/appbox-launch scripts/appbox-make-launchers',
     'grep -rn /usr/libexec/appbox/launch host tests',
@@ -568,6 +573,24 @@ const blocked = [
     ['setarch x86_64 sed -n p ~/.config/gh/hosts.yml', /secret/],
     ['prlimit cat ~/.docker/config.json', /secret/],
     ['setarch x86_64 cat < .env', /secret/],
+    // checkers quote the lines they report on, so a secret file given to one is printed
+    ['shellcheck .env', /secret/],
+    ['shellcheck -s bash ~/.ssh/id_ed25519', /secret/],
+    ['shellcheck - < cosign.key', /secret/],
+    ['shellcheck --exclude=SC2034 *.key', /secret/],
+    ['timeout 5 shellcheck ./.env.local', /secret/],
+    ['setarch x86_64 shellcheck .env', /secret/],
+    ['actionlint ~/.config/gh/hosts.yml', /secret/],
+    ['bats ~/.docker/config.json', /secret/],
+    ['shfmt -d .env', /secret/],
+    ['checkbashisms cosign.key', /secret/],
+    // a shell prints each script line it cannot parse, -n or not
+    ['bash -n .env', /secret/],
+    ['sh -n ~/.ssh/id_rsa', /secret/],
+    ['bash .env', /secret/],
+    ['bash -n < cosign.key', /secret/],
+    ['bash -s x < .env', /secret/],
+    ['bash --rcfile .env -i', /secret/],
     // the option spellings of GIT_DIR / GIT_WORK_TREE: a named bare repository
     // gets past safe.bareRepository=explicit, so its textconv program would run
     ['git --git-dir=evil log -p -1', /--git-dir/],
@@ -1490,6 +1513,30 @@ test('hook protocol: an owner session still cannot read secrets', () => {
     const r = runHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cat cosign.key' } }), { [OWNER_ENV]: '1' });
     assert.equal(r.status, 2);
     assert.match(r.stderr, /secret/);
+});
+
+test('every command settings.json allows with any arguments is refused on a file of each kind the Read rules deny', () => {
+    // A Read(...) deny rule stops only the Read tool. A pre-approved command
+    // that prints the files it is given (shellcheck quotes each line it flags,
+    // `bash -n` the line it cannot parse) reads the same file with no prompt,
+    // so a rule added to the allow list must come with the same refusal.
+    // git status names files and their state, never their contents.
+    const NAMES_ONLY = new Set(['git status']);
+    const settings = JSON.parse(readFileSync(new URL('../../settings.json', import.meta.url), 'utf8'));
+    const prefixes = settings.permissions.allow
+        .map((rule) => /^Bash\((.+):\*\)$/.exec(rule)?.[1])
+        .filter((prefix) => prefix !== undefined && !NAMES_ONLY.has(prefix));
+    const denied = settings.permissions.deny.map((rule) => /^Read\((.+)\)$/.exec(rule)?.[1]).filter(Boolean);
+    assert.ok(prefixes.length >= 7 && denied.length >= 10, 'the settings no longer have the rules this test reads');
+    for (const prefix of NAMES_ONLY) assert.ok(settings.permissions.allow.includes(`Bash(${prefix}:*)`), `stale exemption: ${prefix}`);
+    // One file each pattern denies: `**/*.key` -> sub/x.key, `~/.ssh/**` -> ~/.ssh/file.
+    const sample = (pattern) => pattern.replace(/^\.\//, '').replace(/\*\*\//g, 'sub/').replace(/\/\*\*$/, '/file').replace(/\*/g, 'x');
+    for (const prefix of prefixes) {
+        for (const pattern of denied) {
+            const command = `${prefix} ${sample(pattern)}`;
+            assert.ok(checkCommand(command)?.blocked, `allowed with no prompt: ${command}`);
+        }
+    }
 });
 
 test('settings allow git branch only in the exact forms that list branches', () => {
