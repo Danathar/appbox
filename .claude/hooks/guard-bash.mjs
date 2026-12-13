@@ -93,10 +93,12 @@
 //     host or inside a box); queries are fine.
 //   Secrets
 //   - Reading a secret file with a program that prints it (cat, less, head,
-//     tail, sed, awk, grep, strings, xxd, base64, jq, an editor, ...), as an
-//     argument or on stdin: .env and .env.*, *.key (cosign.key), *.pem, *.p12,
-//     *.jks, SSH private keys and anything under ~/.ssh other than *.pub,
-//     ~/.config/gh, ~/.config/appbox-signing, ~/.docker/config.json, netrc
+//     tail, sed, awk, grep, strings, xxd, base64, jq, an editor, ...; the
+//     checkers shellcheck, actionlint, bats, shfmt and checkbashisms, which
+//     quote the lines they report on; a shell given it as its script, `bash -n`
+//     included), as an argument or on stdin: .env and .env.*, *.key
+//     (cosign.key), *.pem, *.p12, *.jks, SSH private keys and anything under
+//     ~/.ssh other than *.pub, ~/.config/gh, ~/.config/appbox-signing, ~/.docker/config.json, netrc
 //     files, ~/.aws/credentials, kubeconfigs. hosts/*.env are plain settings,
 //     not secrets, and stay readable. Moving a secret without reading it
 //     (`gh secret set NAME < cosign.key`, cp, ls -l, wc -c) is fine.
@@ -349,6 +351,14 @@ const READERS = new Set([
     'uniq', 'diff', 'cmp', 'comm', 'paste', 'fold', 'fmt', 'pr', 'column', 'jq', 'yq', 'vi', 'vim', 'nvim', 'nano',
     'emacs', 'ed', 'ex', 'dd', 'iconv', 'tr', 'rev', 'expand', 'unexpand', 'look',
 ]);
+// Checkers that quote the files they are given back in their reports:
+// shellcheck and checkbashisms print every line they flag, shfmt prints the
+// whole file, actionlint quotes the line of each error, and bats prints the
+// line it fails to parse or run. settings.json allows shellcheck, actionlint
+// and bats outright, so pointed at a secret file they would print it with no
+// prompt, past the Read(...) deny rules. Their file operands get the readers'
+// check.
+const ECHOING_CHECKERS = new Set(['shellcheck', 'checkbashisms', 'shfmt', 'actionlint', 'bats']);
 // Sample secret file names a wildcard is matched against (`cat *.key`).
 const SECRET_SAMPLES = ['cosign.key', '.env', '.env.local', 'id_rsa', 'id_ed25519', 'server.pem', 'cert.p12'];
 
@@ -1515,10 +1525,11 @@ function checkFedRemover(cmd, words) {
 // Command names the shell builds, and programs this hook does not know
 // ---------------------------------------------------------------------------
 
-// READERS is here so a secret read behind such a program is checked too:
+// READERS and ECHOING_CHECKERS are here so a secret read behind such a
+// program is checked too:
 // `setarch x86_64 cat .env` and `script -qc 'cat .env' /dev/null` print the file
 // just as `cat .env` does. A reader word that names no secret is still allowed.
-const CHECKED_NAMES = new Set([...LOOKTHROUGH, 'find', 'watch', 'flock', ...WRAPPERS, ...READERS]);
+const CHECKED_NAMES = new Set([...LOOKTHROUGH, 'find', 'watch', 'flock', ...WRAPPERS, ...READERS, ...ECHOING_CHECKERS]);
 const { builtCommandName, namesCheckedCommand } = commandNameReader(CHECKED_NAMES);
 
 // Programs that take file names only to read, list, copy or inspect them and
@@ -1649,6 +1660,15 @@ function checkShell(cmd, args, words, state) {
         }
     }
     const { options, at } = shellInvocation(args);
+    // A shell prints each line of its script that it cannot parse, `bash -n`
+    // included (`line 1: \`NAME=value ...'`), and runs the rest, so a secret
+    // file as the script (its first operand, or stdin), or as an option's file
+    // (--rcfile), is read as cat reads it. With -c the operand is a command
+    // string, checked as one below.
+    if (!options.some((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a))) {
+        const r = checkReader(cmd, [...options, ...args.slice(at, at + 1)], stdinFrom);
+        if (r) return r;
+    }
     const syntaxOnly = options.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a));
     if (syntaxOnly) {
         // `bash -n` only parses, but a later +n or `+o noexec` turns that off again.
@@ -1983,6 +2003,10 @@ function checkSegment(words, state) {
     if (cmd === 'source' || cmd === '.') {
         const hit = scriptOperand(args.slice(0, 1));
         return hit ? checkScriptRun(hit.kind, [], `sourcing ${args[0]}`, true) : null;
+    }
+    if (ECHOING_CHECKERS.has(cmd)) {
+        const r = checkReader(cmd, args, stdinFrom);
+        if (r) return r;
     }
     if (cmd === 'bats') {
         const hit = args.find((a) => {
