@@ -38,6 +38,7 @@ const keywords = {
     'named repository': ['--git-dir'],
     'option that reads a file': ['--shallow-file'],
     'plain-file read': ['plain file', '--no-index'],
+    'redirection': ['redirection', 'git log --stdin', 'coproc', '`exec <.env`'],
     'shell expansion': ['brace'],
     'unlisted program': ['setarch'],
     'wrapper': ['wrapper'],

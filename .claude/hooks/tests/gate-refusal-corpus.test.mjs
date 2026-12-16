@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc';
+const CORPUS_SHA256 = 'be1b68ce79aa68d2f7d3fd1f8e1759f74d2ee697a87b27db873180a8126e42b9';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -36,9 +36,6 @@ const corpus = JSON.parse(raw.toString('utf8'));
 const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
 
 const KNOWN_GAPS = new Set([
-    'redirect-write',
-    'redirect-write-before-command',
-    'stdin-redirect',
     'brace-expansion',
 ]);
 
