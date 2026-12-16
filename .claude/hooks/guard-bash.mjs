@@ -100,7 +100,8 @@
 //     (cosign.key), *.pem, *.p12, *.jks, SSH private keys and anything under
 //     ~/.ssh other than *.pub, ~/.config/gh, ~/.config/appbox-signing, ~/.docker/config.json, netrc
 //     files, git's credential store (~/.git-credentials, ~/.config/git/credentials),
-//     ~/.aws/credentials, kubeconfigs. hosts/*.env are plain settings,
+//     ~/.aws/credentials, .npmrc, gcloud's application default credentials
+//     (~/.config/gcloud/application_default_credentials.json), kubeconfigs. hosts/*.env are plain settings,
 //     not secrets, and stay readable. Moving a secret without reading it
 //     (`gh secret set NAME < cosign.key`, cp, ls -l, wc -c) is fine.
 //   - Any git command with such a file on stdin (`git log --stdin <.env`
@@ -383,6 +384,9 @@ export function isSecretPath(word) {
     if (/(^|\/)\.docker\/config\.json$/.test(w) || /(^|\/)\.aws\/credentials$/.test(w)) return true;
     if (/(^|\/)\.kube\/config$/.test(w) || /^kubeconfig/.test(name)) return true;
     if (name === '.netrc' || name === '_netrc' || name === '.git-credentials') return true;
+    // ~/.npmrc holds the npm registry _authToken; gcloud keeps a refresh token in its application default credentials.
+    if (name === '.npmrc') return true;
+    if (/(^|\/)\.config\/gcloud\/(application_default_credentials\.json|credentials\.db|access_tokens\.db)$/.test(w)) return true;
     // git's credential store in its XDG place (~/.config/git/credentials).
     if (/(^|\/)git\/credentials$/.test(w)) return true;
     if (GLOB_CHARS.test(name) && !/^\*+$/.test(name)) return SECRET_SAMPLES.some((s) => globMatches(name, s));
