@@ -142,6 +142,23 @@ const allowed = [
     'test -f ~/.config/appbox-signing/cosign.key && wc -c ~/.config/appbox-signing/cosign.key',
     'cosign public-key --key cosign.key',
     'gh secret set SIGNING_SECRET -R Danathar/appbox < cosign.key',
+    // a redirection that names no secret file, after a command, a group or an exec,
+    // a group with no git in it, and a trap whose action is an ordinary command
+    'git log -1 >out.txt',
+    'git log -1 2>&1',
+    '{ git log -1; } 2>&1',
+    '{ echo hi; } >out.txt; git log -1',
+    'coproc { git log -1; } 2>&1',
+    'exec </dev/null; git log --stdin',
+    "trap 'echo done' EXIT; git log -1",
+    "trap '' INT; git log -1",
+    'trap -l',
+    // a command's own `<` wins over the group's, as in bash
+    '{ git log --stdin <README.md; } <.env',
+    // a plain command's own redirection reaches no other command, and one written
+    // after a group never reaches a command after the group
+    'git log -1 && gh secret set SIGNING_SECRET -R Danathar/appbox < cosign.key',
+    '{ gh secret set SIGNING_SECRET -R Danathar/appbox; } < cosign.key; git log -1',
     'cp cosign.key /var/tmp/backup/cosign.key',
     // a reader behind an unknown program is fine when it names no secret
     'setarch x86_64 cat README.md',
@@ -591,6 +608,42 @@ const blocked = [
     ['bash -n < cosign.key', /secret/],
     ['bash -s x < .env', /secret/],
     ['bash --rcfile .env -i', /secret/],
+    // a secret file redirected into or out of git: `git log --stdin` prints the
+    // first line of its stdin back, and `>` overwrites the file
+    ['git diff HEAD >.env', /secret/],
+    ['>.env git diff HEAD', /secret/],
+    ['git log -1 >>~/.netrc', /secret/],
+    ['git log --stdin <.env', /secret/],
+    ['git log --stdin <~/.git-credentials', /secret/],
+    ['git log --stdin <"$HOME/.git-credentials"', /secret/],
+    ['git log --stdin <~/.config/git/credentials', /secret/],
+    ['git log --stdin < ~/.ssh/id_ecdsa', /secret/],
+    ['/usr/bin/g?t diff HEAD >.env', /secret/],
+    ['cat ~/.config/git/credentials', /secret/],
+    // a redirection written after a group reaches the git inside it
+    ['{ git diff HEAD; } >.env', /secret/],
+    ['( git diff HEAD ) >.env', /secret/],
+    ['if true; then git diff HEAD; fi >.env', /secret/],
+    ['for i in 1; do git diff HEAD; done >.env', /secret/],
+    ['while true; do git diff HEAD; done >.env', /secret/],
+    ['case x in x) git diff HEAD;; esac >.env', /secret/],
+    ['{ git log --stdin; } <.env', /secret/],
+    ['( git log --stdin ) <.env', /secret/],
+    ['if true; then git log --stdin; fi <.env', /secret/],
+    ['{ git log -1; } <.env 2>&1', /secret/],
+    ['coproc git diff HEAD >.env', /secret/],
+    ['coproc { git diff HEAD; } >.env', /secret/],
+    ['coproc NAME { git diff HEAD; } >.env', /secret/],
+    ['coproc { git log --stdin; } <.env', /secret/],
+    // exec leaves the file open for every later command of the shell
+    ['exec <.env; git log --stdin', /secret/],
+    ['exec 0<.env; git log --stdin', /secret/],
+    ['exec 3<.env; git log --stdin <&3', /secret/],
+    ['exec 3<>.env; git log --stdin <&3', /secret/],
+    ['{ exec <.env; git log --stdin; }', /secret/],
+    ["eval 'exec <.env'; git log --stdin", /secret/],
+    ["trap 'exec <.env' DEBUG; git log --stdin", /secret/],
+    ["exec <.env; bash -c 'git log --stdin'", /secret/],
     // the option spellings of GIT_DIR / GIT_WORK_TREE: a named bare repository
     // gets past safe.bareRepository=explicit, so its textconv program would run
     ['git --git-dir=evil log -p -1', /--git-dir/],
@@ -1377,7 +1430,7 @@ test('isSecretPath keeps settings files and public keys readable', () => {
     for (const p of ['hosts/aurora-think.env', 'hosts/example.env', 'cosign.pub', '~/.ssh/id_ed25519.pub', 'docs/*']) {
         assert.equal(isSecretPath(p), false, p);
     }
-    for (const p of ['.env', '.env.production', 'cosign.key', '/x/.ssh/id_rsa', '~/.config/gh/hosts.yml', 'tls.pem']) {
+    for (const p of ['.env', '.env.production', 'cosign.key', '/x/.ssh/id_rsa', '~/.config/gh/hosts.yml', 'tls.pem', '~/.config/git/credentials']) {
         assert.equal(isSecretPath(p), true, p);
     }
 });

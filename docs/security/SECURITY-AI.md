@@ -193,10 +193,19 @@ features is blocked.
 - **Unlisted program:** a checked command run behind a program the guard does
   not list is still checked, so `setarch x86_64 git diff --no-index
   /dev/null .env` is refused.
+- **Redirection:** any `git` command with a secret file in a redirection is
+  refused: `git log --stdin <.env` prints the file's first line back, and
+  `git diff HEAD >.env` overwrites it. git's credential store
+  (`~/.git-credentials`, `~/.config/git/credentials`) counts as a secret file.
+  A redirection written after a group (`{ ...; }`, `( ... )`, `if`, `for`,
+  `while`, `case` or `coproc`) reaches every command inside it, so
+  `{ git log --stdin; } <.env` is refused too. `exec <.env` (or `exec 3<.env`)
+  leaves the file open for every later command of the shell, so it is refused
+  on its own, also inside `eval` or a `trap` action.
 
 The shared refusal tests record known gaps: ordinary brace expansion of
-operands and input or output redirections are not all
-refused. The hook is a mistake-catching aid, not a sandbox; follow the
+operands is not refused, and a redirection is refused only when it names a
+secret file. The hook is a mistake-catching aid, not a sandbox; follow the
 agent rules even when a command passes it.
 
 ## 2. Secrets

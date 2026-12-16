@@ -99,9 +99,18 @@
 //     included), as an argument or on stdin: .env and .env.*, *.key
 //     (cosign.key), *.pem, *.p12, *.jks, SSH private keys and anything under
 //     ~/.ssh other than *.pub, ~/.config/gh, ~/.config/appbox-signing, ~/.docker/config.json, netrc
-//     files, ~/.aws/credentials, kubeconfigs. hosts/*.env are plain settings,
+//     files, git's credential store (~/.git-credentials, ~/.config/git/credentials),
+//     ~/.aws/credentials, kubeconfigs. hosts/*.env are plain settings,
 //     not secrets, and stay readable. Moving a secret without reading it
 //     (`gh secret set NAME < cosign.key`, cp, ls -l, wc -c) is fine.
+//   - Any git command with such a file on stdin (`git log --stdin <.env`
+//     prints its first line back) or as an output redirection target
+//     (`git diff HEAD >.env` overwrites it). A redirection written after a
+//     group closer (`{ git log --stdin; } <.env`, `( ... ) >.env`, `fi`,
+//     `done`, `esac`, `coproc { ...; } <.env`) counts for every command before
+//     it in the line. `exec <.env` (or `exec 3<.env`) is refused, also inside
+//     eval or a trap action, because it leaves the file open for every later
+//     command of the shell.
 //   git
 //   - git push with --force/-f/--force-with-lease/--force-if-includes, a `+`
 //     refspec, --mirror, --all, --delete/-d, --prune, a `:ref` refspec, --repo,
@@ -374,6 +383,8 @@ export function isSecretPath(word) {
     if (/(^|\/)\.docker\/config\.json$/.test(w) || /(^|\/)\.aws\/credentials$/.test(w)) return true;
     if (/(^|\/)\.kube\/config$/.test(w) || /^kubeconfig/.test(name)) return true;
     if (name === '.netrc' || name === '_netrc' || name === '.git-credentials') return true;
+    // git's credential store in its XDG place (~/.config/git/credentials).
+    if (/(^|\/)git\/credentials$/.test(w)) return true;
     if (GLOB_CHARS.test(name) && !/^\*+$/.test(name)) return SECRET_SAMPLES.some((s) => globMatches(name, s));
     return false;
 }
@@ -420,6 +431,16 @@ function readerFiles(cmd, args) {
         out.push(a);
     }
     return out;
+}
+
+/** A secret file handed to `what` by a redirection: on stdin, as a descriptor, or as the target of a write. */
+function blockSecretRedirect(what, file) {
+    return block(
+        `Blocked: \`${what}\` with the secret file ${file} in a redirection. \`<\` hands it to the command, and ` +
+            '`git log --stdin` prints its first line back; `>` overwrites it. A redirection written after a group ' +
+            '(`{ ...; } <FILE`, `done >FILE`) or opened by `exec <FILE` reaches the commands inside or after it too. ' +
+            'Never read secrets; name another file.'
+    );
 }
 
 function checkReader(cmd, args, stdinFrom) {
@@ -1759,8 +1780,8 @@ function checkSegment(words, state) {
         if (built?.globs) {
             for (const name of built.globs) {
                 const again = [...Object.entries(inlineEnv).map(([k, v]) => `${k}=${v}`), name, ...w.slice(1)];
-                const { pipedFrom, stdinFrom: from, hereString, heredocBody } = words;
-                const r = checkSegment(Object.assign(again, { pipedFrom, stdinFrom: from, hereString, heredocBody }), state);
+                const { pipedFrom, stdinFrom: from, hereString, heredocBody, outs } = words;
+                const r = checkSegment(Object.assign(again, { pipedFrom, stdinFrom: from, hereString, heredocBody, outs }), state);
                 if (r) return { ...r, reason: `The shell can read the command name \`${w[0]}\` as \`${name}\`. ${r.reason}` };
             }
         }
@@ -1832,6 +1853,10 @@ function checkSegment(words, state) {
         // bash's `exec -c` clears the environment just as `env -i` does.
         // The options are already one letter each (`exec -cl` is `-c -l`).
         if (cmd === 'exec') {
+            // `exec <.env` and `exec 3<.env` keep the file open as stdin (or a
+            // descriptor) for every later command in the shell, so it is
+            // refused here whether or not a command follows.
+            if (isSecretPath(stdinFrom)) return blockSecretRedirect('exec', stdinFrom);
             for (let k = 1; k < w.length && w[k].startsWith('-') && w[k] !== '--'; k++) {
                 if (w[k] === '-a') k++;
                 else if (w[k] === '-c') state = Object.assign(Object.create(state), { envCleared: true });
@@ -2025,6 +2050,10 @@ function checkSegment(words, state) {
         if (r) return r;
     }
     if (cmd === 'git') {
+        // `git log --stdin <.env` prints the file's first line back as a bad
+        // revision, and `git diff HEAD >.env` overwrites the file.
+        const redirected = [stdinFrom, ...(words.outs ?? [])].find(isSecretPath);
+        if (redirected !== undefined) return blockSecretRedirect('git', redirected);
         if (state.linking && gitChangesFolder(args)) {
             return block(
                 'Blocked: `git -C DIR` on a line that also runs ln, mv or cp: DIR may have become a link out of the checkout ' +
@@ -2044,6 +2073,13 @@ function checkSegment(words, state) {
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
     if (SHELLS.has(cmd)) return checkShell(cmd, args, words, state);
     if (cmd === 'eval') return checkCommand(args.join(' '), Object.create(state));
+    // `trap 'exec <.env' DEBUG` runs its action in this shell later, as eval
+    // would now. The rest of the words are still read below.
+    if (cmd === 'trap') {
+        const action = args.find((a) => !a.startsWith('-'));
+        const r = action === undefined ? null : checkCommand(action, Object.create(state));
+        if (r) return r;
+    }
     if (DISTROBOX_NAMES.has(cmd)) return checkDistrobox(cmd, args, state);
     if (cmd === 'toolbox') return checkToolbox(args, state);
     // xargs appends the targets at run time (`podman ps -aq | xargs podman rm`); stand one in that the hook cannot see.
@@ -2116,11 +2152,35 @@ export function checkCommand(command, outer = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
+    spreadGroupRedirects(segments);
     for (const words of segments) {
         const r = checkSegment(words, state);
         if (r) return r;
     }
     return null;
+}
+
+// Words that only close a group: `{ ...; }`, `if ...; fi`, `for ...; done`,
+// `case ...; esac`. The `)` of a subshell already ends its segment and leaves
+// no word, so a redirection after it sits on a segment with no words.
+const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
+
+/**
+ * A redirection written after a group closer (`{ git log --stdin; } <.env`,
+ * `( git diff HEAD ) >.env`, `done >.env`, `coproc { ...; } <.env`) applies to
+ * every command in the group, but the reader hangs it on the closer's own
+ * segment. Give it to every earlier segment in the line as well: where the
+ * group began is not tracked, and reading more commands than the shell would
+ * can only refuse more. A command's own `<` wins over the group's, as in bash.
+ */
+function spreadGroupRedirects(segments) {
+    segments.forEach((closer, at) => {
+        if (!closer.every((w) => GROUP_CLOSERS.has(w))) return;
+        for (const inner of segments.slice(0, at)) {
+            if (inner.stdinFrom === undefined) inner.stdinFrom = closer.stdinFrom;
+            inner.outs = [...inner.outs, ...closer.outs];
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
