@@ -620,6 +620,9 @@ const blocked = [
     ['git log --stdin < ~/.ssh/id_ecdsa', /secret/],
     ['/usr/bin/g?t diff HEAD >.env', /secret/],
     ['cat ~/.config/git/credentials', /secret/],
+    ['git log --stdin <~/.npmrc', /secret/],
+    ['git log --stdin <~/.config/gcloud/application_default_credentials.json', /secret/],
+    ['shellcheck ~/.npmrc', /secret/],
     // a redirection written after a group reaches the git inside it
     ['{ git diff HEAD; } >.env', /secret/],
     ['( git diff HEAD ) >.env', /secret/],
@@ -1430,7 +1433,7 @@ test('isSecretPath keeps settings files and public keys readable', () => {
     for (const p of ['hosts/aurora-think.env', 'hosts/example.env', 'cosign.pub', '~/.ssh/id_ed25519.pub', 'docs/*']) {
         assert.equal(isSecretPath(p), false, p);
     }
-    for (const p of ['.env', '.env.production', 'cosign.key', '/x/.ssh/id_rsa', '~/.config/gh/hosts.yml', 'tls.pem', '~/.config/git/credentials']) {
+    for (const p of ['.env', '.env.production', 'cosign.key', '/x/.ssh/id_rsa', '~/.config/gh/hosts.yml', 'tls.pem', '~/.config/git/credentials', '~/.npmrc', '~/.config/gcloud/application_default_credentials.json']) {
         assert.equal(isSecretPath(p), true, p);
     }
 });
