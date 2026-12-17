@@ -106,8 +106,10 @@
 //     (`gh secret set NAME < cosign.key`, cp, ls -l, wc -c) is fine.
 //   - A checker (shellcheck, actionlint, bats, shfmt, checkbashisms) given a file
 //     outside the checkout: under the home folder (`~/.pypirc`, `$HOME/x`), an
-//     absolute path elsewhere, or a path that climbs out with `..`. No list of
-//     secret file names covers every credential file, so the location is checked.
+//     absolute path elsewhere, a path that climbs out with `..`, or a word that
+//     expands to a path this hook cannot read (a variable other than a leading
+//     `$PWD/`, `$(...)`, backticks, `{a,b}`). No list of secret file names covers
+//     every credential file, so the location is checked.
 //   - Any git command with such a file on stdin (`git log --stdin <.env`
 //     prints its first line back) or as an output redirection target
 //     (`git diff HEAD >.env` overwrites it). A redirection written after a
@@ -464,7 +466,9 @@ function checkReader(cmd, args, stdinFrom) {
 /**
  * A checker's file operand (or `--opt=VALUE`, or the file on stdin) that names a
  * file outside the checkout: under the home folder (`~/.pypirc`, `$HOME/x`), an
- * absolute path elsewhere, or a path that climbs out with `..`. The checkers
+ * absolute path elsewhere, a path that climbs out with `..`, or a word the shell
+ * expands to a path this hook cannot read (a variable other than a leading
+ * `$PWD/`, a `$(...)` or backtick substitution, a `{a,b}` brace group). The checkers
  * quote the lines they report on and are pre-approved, so the secret-file name
  * list alone cannot cover every credential file a machine holds; the checkout
  * is the only place they are allowed to read from.
@@ -475,6 +479,14 @@ function checkCheckerOutside(cmd, args, stdinFrom) {
     if (stdinFrom !== undefined) words.push(stdinFrom);
     const outside = words.find((word) => {
         if (HOME_OPERAND.test(word) || /(^|\/)\.\.(\/|$)/.test(word)) return true;
+        // Spellings the shell expands to a path this hook cannot read: a variable
+        // (`"$D/.pypirc"`, `"$XDG_CONFIG_HOME/x"`), a substitution (`$(echo /etc/x)`,
+        // a backtick pair) and a brace group (`{~/.pypirc,}`, `{/etc/hostname,a}`).
+        // Only a leading `$PWD/` or `${PWD}/` is the checkout (a `..` after it is
+        // refused above) and only when nothing else in the word expands.
+        const rest = word.replace(/^\$(?:PWD|\{PWD\})\//, '');
+        if (PARAMETER_EXPANSION.test(rest) || /\$\(|`/.test(rest) || BRACE_EXPANSION.test(rest)) return true;
+        if (rest !== word) return false;
         if (!word.startsWith('/')) return false;
         const path = resolve(word);
         return path !== root && !path.startsWith(`${root}/`);
@@ -482,7 +494,7 @@ function checkCheckerOutside(cmd, args, stdinFrom) {
     if (outside === undefined) return null;
     return block(
         `Blocked: \`${cmd} ${outside}\` names a file outside this checkout (under the home folder, an absolute path ` +
-            'elsewhere, or a path that climbs out with `..`). The checkers print the lines they report on and are ' +
+            'elsewhere, a path that climbs out with `..`, or a variable, substitution or brace group this hook cannot read). The checkers print the lines they report on and are ' +
             'pre-approved, so nothing would ask first, and no list of secret file names covers every credential file. ' +
             'Name files inside the checkout.'
     );
@@ -1018,6 +1030,11 @@ const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME(?![A-Za-z0-9_])|~)/;
 // A parameter expansion in a word (`$PWD`, `${X}`, `$1`, `$@`), not a `$(...)`
 // substitution or a lone `$`.
 const PARAMETER_EXPANSION = /\$[A-Za-z_{0-9@*#?!$-]/;
+
+// A brace group the shell expands (`{a,b}`, `{1..3}`): it needs a comma or `..`
+// between the braces. `{x}` and `{{json .}}` stay literal text, so an option value
+// such as actionlint's `-format '{{json .}}'` is not refused.
+const BRACE_EXPANSION = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
 
 function checkGit(args, inlineEnv = {}, exported = {}) {
     let i = 0;
