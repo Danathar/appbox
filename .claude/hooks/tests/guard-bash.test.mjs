@@ -631,6 +631,13 @@ const blocked = [
     ['shellcheck `echo /etc/hostname`', /outside this checkout/],
     ['shellcheck --source-path=$HOME/x scripts/appbox.sh', /outside this checkout/],
     ['shfmt -d "$XDG_CONFIG_HOME/x"', /outside this checkout/],
+    // a cd earlier in the line moves the checker, so a relative or $PWD operand no longer names the checkout
+    ['cd ~ && shellcheck .pypirc', /directory change/],
+    ['cd /etc; shellcheck $PWD/hostname', /directory change/],
+    ['cd .. && shellcheck x', /directory change/],
+    ['pushd /etc; shellcheck hostname', /directory change/],
+    ['cd /etc && shfmt -d hostname', /directory change/],
+    ['cd /etc && checkbashisms hostname', /directory change/],
     // a shell prints each script line it cannot parse, -n or not
     ['bash -n .env', /secret/],
     ['sh -n ~/.ssh/id_rsa', /secret/],

@@ -934,7 +934,9 @@ function assignedArithmeticRefusal(command, segments, integers) {
 // option, a `~`, `$`, backtick or glob target, every `popd`, and a relative
 // name while CDPATH is set or assigned in the string all count as leaving.
 const PROJECT_DIRECTORY_WORDS = new Set(['$CLAUDE_PROJECT_DIR', '${CLAUDE_PROJECT_DIR}']);
-const DIRECTORY_GATED = new Set(['git', 'node', 'nodejs', 'bats', 'actionlint']);
+// The echoing checkers are here too: after `cd /etc;` a relative operand or a
+// leading `$PWD/` names a file outside the checkout, which they print back.
+const DIRECTORY_GATED = new Set(['git', 'node', 'nodejs', ...ECHOING_CHECKERS]);
 
 /**
  * The starting state for the session directory the hook is given: refuses the
