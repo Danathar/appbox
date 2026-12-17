@@ -2064,6 +2064,13 @@ function checkSegment(words, state) {
         const hit = scriptOperand(args.slice(0, 1));
         return hit ? checkScriptRun(hit.kind, [], `sourcing ${args[0]}`, true) : null;
     }
+    // actionlint's own -shellcheck/-pyflakes reason is more specific than the
+    // general outside-checkout one, so it goes first.
+    if (cmd === 'actionlint') {
+        const r = checkActionlint(args);
+        if (r) return r;
+    }
+
     if (ECHOING_CHECKERS.has(cmd)) {
         const r = checkReader(cmd, args, stdinFrom) ?? checkCheckerOutside(cmd, args, stdinFrom);
         if (r) return r;
@@ -2075,11 +2082,6 @@ function checkSegment(words, state) {
         });
         return hit === undefined ? null : block(`Blocked: \`bats ${hit}\` sources the file to collect tests, which runs it. ${SCRIPT_WHY[machineScript(hit.split('=').pop(), true) ?? 'updater']}`);
     }
-    if (cmd === 'actionlint') {
-        const r = checkActionlint(args);
-        if (r) return r;
-    }
-
     if (READERS.has(cmd)) {
         const r = checkReader(cmd, args, stdinFrom);
         if (r) return r;

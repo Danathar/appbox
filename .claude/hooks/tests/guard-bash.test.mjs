@@ -56,7 +56,7 @@ const allowed = [
     'bash -n hosts/laptop.env',
     'shellcheck cosign.pub',
     // a checker may read the checkout, by a relative or an absolute path
-    'shellcheck -s bash --exclude=SC2034 scripts/appbox.sh',
+    'shellcheck --exclude=SC2034 scripts/appbox.sh',
     'shellcheck ./host/install',
     "bash -c 'echo .env'",
     'sh -n scripts/appbox-make-launchers',
