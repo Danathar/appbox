@@ -55,6 +55,9 @@ const allowed = [
     'shellcheck hosts/laptop.env',
     'bash -n hosts/laptop.env',
     'shellcheck cosign.pub',
+    // a checker may read the checkout, by a relative or an absolute path
+    'shellcheck -s bash --exclude=SC2034 scripts/appbox.sh',
+    'shellcheck ./host/install',
     "bash -c 'echo .env'",
     'sh -n scripts/appbox-make-launchers',
     'cat scripts/appbox-launch scripts/appbox-make-launchers',
@@ -601,6 +604,17 @@ const blocked = [
     ['bats ~/.docker/config.json', /secret/],
     ['shfmt -d .env', /secret/],
     ['checkbashisms cosign.key', /secret/],
+    // no list of secret names covers every credential file, so a checker is held to the checkout
+    ['shellcheck ~/.pypirc', /outside this checkout/],
+    ['shellcheck "$HOME/x"', /outside this checkout/],
+    ['shellcheck /tmp/x', /outside this checkout/],
+    ['shellcheck ../x', /outside this checkout/],
+    ['shellcheck --source-path=../x scripts/appbox.sh', /outside this checkout/],
+    ['shellcheck - < /tmp/x', /outside this checkout/],
+    ['timeout 5 shellcheck /tmp/x', /outside this checkout/],
+    ['actionlint /etc/hostname', /outside this checkout/],
+    ['bats ~/tests', /outside this checkout/],
+    ['shfmt -d ../x', /outside this checkout/],
     // a shell prints each script line it cannot parse, -n or not
     ['bash -n .env', /secret/],
     ['sh -n ~/.ssh/id_rsa', /secret/],
