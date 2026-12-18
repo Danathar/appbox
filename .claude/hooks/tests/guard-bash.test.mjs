@@ -643,6 +643,18 @@ const blocked = [
     ['sh -n ~/.ssh/id_rsa', /secret/],
     ['bash .env', /secret/],
     ['bash -n < cosign.key', /secret/],
+    // bash -n prints the line it cannot parse, so it is held to the checkout like the other checkers
+    ['bash -n ~/.pypirc', /outside this checkout/],
+    ['bash -n "$HOME/x"', /outside this checkout/],
+    ['bash -n /tmp/x', /outside this checkout/],
+    ['bash -n ../x', /outside this checkout/],
+    ['bash -n <../x', /outside this checkout/],
+    ['sh -n /etc/hostname', /outside this checkout/],
+    // git's output must not replace the signing key or the agent settings
+    ['git diff HEAD >cosign.pub', /output redirection/],
+    ['git log -1 >.claude/settings.json', /output redirection/],
+    ['git log -1 >>.claude/settings.json', /output redirection/],
+    ['>.claude/settings.json git log -1', /output redirection/],
     ['bash -s x < .env', /secret/],
     ['bash --rcfile .env -i', /secret/],
     // a secret file redirected into or out of git: `git log --stdin` prints the

@@ -109,10 +109,14 @@
 //     absolute path elsewhere, a path that climbs out with `..`, or a word that
 //     expands to a path this hook cannot read (a variable other than a leading
 //     `$PWD/`, `$(...)`, backticks, `{a,b}`). No list of secret file names covers
-//     every credential file, so the location is checked.
+//     every credential file, so the location is checked. `bash -n FILE` is held
+//     to the same rule, because it prints each line it cannot parse.
 //   - Any git command with such a file on stdin (`git log --stdin <.env`
 //     prints its first line back) or as an output redirection target
-//     (`git diff HEAD >.env` overwrites it). A redirection written after a
+//     (`git diff HEAD >.env` overwrites it), and any git command whose output
+//     redirection overwrites or appends to cosign.pub or .claude/settings.json
+//     (the signing key users verify images against; the permission rules and the
+//     hook registration). A redirection written after a
 //     group closer (`{ git log --stdin; } <.env`, `( ... ) >.env`, `fi`,
 //     `done`, `esac`, `coproc { ...; } <.env`) counts for every command before
 //     it in the line. `exec <.env` (or `exec 3<.env`) is refused, also inside
@@ -460,6 +464,20 @@ function checkReader(cmd, args, stdinFrom) {
         `Blocked: \`${cmd}\` would print the secret file ${named} into the transcript. Never read secrets; move them ` +
             'without looking (`gh secret set NAME -R Danathar/appbox < FILE`, cp, install -m 600), check them with ' +
             'ls -l, test -f or wc -c, and verify a key through its public half (`cosign public-key --key FILE`).'
+    );
+}
+
+// Files a git command's output redirection must not replace: the key users
+// verify signed images against, and the file holding the permission rules and
+// the hook registration.
+const PROTECTED_WRITE_TARGETS = /(^|\/)(cosign\.pub|\.claude\/settings(\.local)?\.json)$/;
+
+/** A protected file that git's output would overwrite or append to, by a redirection. */
+function blockProtectedRedirect(what, file) {
+    return block(
+        `Blocked: \`${what}\` with an output redirection to ${file}. The shell truncates or extends the file before ` +
+            'git starts: cosign.pub is the key users verify signed images against, and .claude/settings.json holds the ' +
+            'permission rules and registers this hook. Name another file.'
     );
 }
 
@@ -1749,6 +1767,13 @@ function checkShell(cmd, args, words, state) {
         // `bash -n` only parses, but a later +n or `+o noexec` turns that off again.
         const bad = options.find((a) => a.startsWith('+') || /[{}*?[$`]/.test(a));
         if (bad !== undefined) return block(`Blocked: \`${cmd} -n ... ${bad}\`; +n or +o noexec turns the syntax check off, so the script would run.`);
+        // It also prints each line it cannot parse, so like the other pre-approved
+        // checkers it is held to files inside the checkout (the script operand,
+        // an option's file, or stdin).
+        if (!options.some((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a))) {
+            const r = checkCheckerOutside(`${cmd} -n`, [...options, ...args.slice(at, at + 1)], stdinFrom);
+            if (r) return r;
+        }
     }
     // With -c among the shell's own options, the operand is a command string.
     const commandMode = cmd !== 'fish' && options.some((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
@@ -2110,6 +2135,8 @@ function checkSegment(words, state) {
         // revision, and `git diff HEAD >.env` overwrites the file.
         const redirected = [stdinFrom, ...(words.outs ?? [])].find(isSecretPath);
         if (redirected !== undefined) return blockSecretRedirect('git', redirected);
+        const overwritten = (words.outs ?? []).find((o) => PROTECTED_WRITE_TARGETS.test(o));
+        if (overwritten !== undefined) return blockProtectedRedirect('git', overwritten);
         if (state.linking && gitChangesFolder(args)) {
             return block(
                 'Blocked: `git -C DIR` on a line that also runs ln, mv or cp: DIR may have become a link out of the checkout ' +
