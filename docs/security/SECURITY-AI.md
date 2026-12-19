@@ -117,6 +117,19 @@ features is blocked.
   file.
 - **Option that reads a file:** `git --shallow-file FILE` makes Git read FILE
   and can print its first line.
+- **Git configuration and hooks:** a git command's output redirected into
+  `.git/config`, `.git/hooks/`, `~/.gitconfig` or `~/.config/git/config` is
+  refused, because a pre-approved `git log` can print any text and the next
+  `git status` would then run a program the text names.
+- **Checker options:** `shellcheck -a` (`--check-sourced`) and any assignment
+  to `SHELLCHECK_OPTS` are refused, because they make shellcheck print the
+  lines of every file a script sources, a secret file included. `xargs` in
+  front of shellcheck, actionlint, bats, shfmt, checkbashisms, jq or yq is
+  refused too, since the file names arrive at run time.
+- **Redirection on `eval` or a function call:** a redirection written on
+  `eval` or on a call of a shell function applies to every command the text or
+  the body runs, so each is checked as though the redirection were written on
+  it (`f() { git diff HEAD; }; f >.env` is refused like `git diff HEAD >.env`).
 - **Compound command:** a later command separated by a newline or shell
   operator is checked even when the first command is allowed.
 - **Wrapper:** tools such as `timeout`, `xargs` or `find -exec` can run

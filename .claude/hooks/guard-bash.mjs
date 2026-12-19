@@ -122,6 +122,28 @@
 //     it in the line. `exec <.env` (or `exec 3<.env`) is refused, also inside
 //     eval or a trap action, because it leaves the file open for every later
 //     command of the shell.
+//   - git's configuration files and hooks as the target of a git command's output
+//     redirection: .git/config (and config.worktree), anything under .git/hooks/,
+//     ~/.gitconfig and ~/.config/git/config, a wildcard that can match any of them
+//     included (`git log -1 >>.git/config` adds a core.fsmonitor that the next
+//     pre-approved git status runs). After a `cd` in the line, a relative `config`
+//     counts too, and so does any relative file after a cd into a folder that may
+//     be .git/hooks.
+//   - shellcheck's --check-sourced (`-a`, in a cluster such as `-xa`, or any prefix
+//     of the long option down to `--ch`): it prints every line of a file a script
+//     sources, and a here-string script (`shellcheck -x -a - <<<'source ./.env'`)
+//     names that file in no operand. `-x` alone stays allowed. An assignment to
+//     SHELLCHECK_OPTS, which shellcheck reads as extra options and operands, is
+//     refused wherever it stands (in front of a command, through env, as a
+//     statement, with export/declare, read, `printf -v`, a for loop variable).
+//   - A redirection on eval (`eval git diff HEAD >.env`, `eval '...' <.env`)
+//     applies to every command its text runs, and one on the call of a shell
+//     function (`f() { git diff HEAD; }; f >.env`, also `function f`, a compound
+//     body, a body calling a function defined later, a function defined inside
+//     eval text, a call inside eval text) applies to every command its body runs:
+//     each segment of the line, and of the eval text in it, is checked again as
+//     though the call's redirection were written on it. `2>&1` and /dev/null
+//     name no file and pass.
 //   git
 //   - git push with --force/-f/--force-with-lease/--force-if-includes, a `+`
 //     refspec, --mirror, --all, --delete/-d, --prune, a `:ref` refspec, --repo,
@@ -212,7 +234,7 @@
 // `gh ... --body "..."` whose text reads like a blocked command is refused, so
 // use --body-file.
 
-import { basename, resolve } from 'node:path';
+import { basename, normalize, resolve } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
@@ -379,6 +401,9 @@ const READERS = new Set([
 // prompt, past the Read(...) deny rules. Their file operands get the readers'
 // check.
 const ECHOING_CHECKERS = new Set(['shellcheck', 'checkbashisms', 'shfmt', 'actionlint', 'bats']);
+// Programs that print the files they are given. Behind xargs the names arrive on
+// stdin at run time, where no check here can read them.
+const SECRET_PRINTERS = new Set(['jq', 'yq', ...ECHOING_CHECKERS]);
 // Sample secret file names a wildcard is matched against (`cat *.key`).
 const SECRET_SAMPLES = ['cosign.key', '.env', '.env.local', 'id_rsa', 'id_ed25519', 'server.pem', 'cert.p12'];
 
@@ -472,12 +497,104 @@ function checkReader(cmd, args, stdinFrom) {
 // the hook registration.
 const PROTECTED_WRITE_TARGETS = /(^|\/)(cosign\.pub|\.claude\/settings(\.local)?\.json)$/;
 
+// Files git reads its configuration from, or runs as hooks: the repository's
+// .git/config (and config.worktree), anything under .git/hooks/, ~/.gitconfig
+// and the XDG ~/.config/git/config. `git log --format=...` prints any text, so
+// `git log -1 >>.git/config` adds a core.fsmonitor or diff driver that the next
+// pre-approved git status or git diff runs.
+const GIT_CONFIG_NAMES = ['config', 'config.worktree'];
+
+/**
+ * Whether `path` may name a git configuration file or hook, a wildcard that can
+ * match one included. Once the line has changed directory (`cd .git && ... >>config`)
+ * a relative `config`, or any file under a folder that may be `hooks`, counts too.
+ */
+function writesGitConfig(path, moved = false, inHooks = false) {
+    const segs = normalize(path).split('/').filter(Boolean);
+    const name = segs[segs.length - 1] ?? '';
+    const folder = segs[segs.length - 2];
+    const configName = GIT_CONFIG_NAMES.some((n) => partIs(name, n));
+    if (partIs(name, '.gitconfig')) return true;
+    if (configName && folder !== undefined && (partIs(folder, '.git') || partIs(folder, 'git'))) return true;
+    // `.git/hooks/pre-commit`, at any depth below the hooks folder.
+    for (let j = 1; j < segs.length - 1; j++) {
+        if (partIs(segs[j - 1], '.git') && partIs(segs[j], 'hooks')) return true;
+    }
+    if (moved && configName) return true;
+    // `cd .git/hooks && cp /tmp/x post-checkout`: after a cd into a folder that may be .git/hooks, any relative file is a hook.
+    if (inHooks && !/^(\d+|-)$/.test(name)) return true;
+    return moved && segs.slice(0, -1).some((s) => partIs(s, 'hooks'));
+}
+
+function blockGitConfigRedirect(what, file) {
+    return block(
+        `Blocked: \`${what}\` with an output redirection to ${file}, which may be git's configuration or a hook ` +
+            '(.git/config, .git/hooks/, ~/.gitconfig, ~/.config/git/config). A pre-approved git command can print any ' +
+            'text, so the write could add a core.fsmonitor, pager or diff program that the next git status or git diff ' +
+            "runs. Leave git's configuration alone; ask the owner if it needs a change."
+    );
+}
+
 /** A protected file that git's output would overwrite or append to, by a redirection. */
 function blockProtectedRedirect(what, file) {
     return block(
         `Blocked: \`${what}\` with an output redirection to ${file}. The shell truncates or extends the file before ` +
             'git starts: cosign.pub is the key users verify signed images against, and .claude/settings.json holds the ' +
             'permission rules and registers this hook. Name another file.'
+    );
+}
+
+// shellcheck splits SHELLCHECK_OPTS and puts it in front of its own arguments,
+// operands included, so `SHELLCHECK_OPTS=-a shellcheck -x - <<<'source ./.env'`
+// prints .env back and `SHELLCHECK_OPTS=./.env shellcheck x.sh` lints .env,
+// while the command line names neither. The shell keeps a set variable for
+// later calls, so an assignment is refused wherever it stands, whatever its value.
+const SHELLCHECK_ENV = /^SHELLCHECK_OPTS\+?$/;
+
+/** Whether a variable name (`n`, `n+`, `n[0]`) assigns SHELLCHECK_OPTS. */
+function assignsShellcheckOpts(name) {
+    const open = name.endsWith(']') ? name.indexOf('[') : -1;
+    return SHELLCHECK_ENV.test(open === -1 ? name : name.slice(0, open));
+}
+
+function blockShellcheckEnv(what) {
+    return block(
+        `Blocked: \`${what}\` sets SHELLCHECK_OPTS, which shellcheck reads as extra options and file operands ` +
+            'that its command line does not show (`-a` prints every line of a file a script sources, a secret file ' +
+            'included). Give shellcheck its options on its own command line.'
+    );
+}
+
+// shellcheck's short options that take a value: the rest of a cluster is that value (`-sa` is `-s a`).
+const SHELLCHECK_VALUE_LETTERS = 'iefoPsSWC';
+
+/**
+ * Whether a shellcheck word turns on --check-sourced (`-a`), which makes
+ * shellcheck report on every file a script sources, quoting each line. The
+ * sourcing script can be a here-string (`shellcheck -x -a - <<<'source ./.env'`),
+ * so no operand names the file it prints. shellcheck takes any unambiguous
+ * prefix of a long option, and `--ch` already is one.
+ */
+function turnsOnCheckSourced(word) {
+    if (word.startsWith('--')) {
+        const name = word.split('=')[0];
+        return name.length >= 4 && '--check-sourced'.startsWith(name);
+    }
+    if (!word.startsWith('-') || word === '-') return false;
+    for (const ch of word.slice(1)) {
+        if (ch === 'a') return true;
+        if (SHELLCHECK_VALUE_LETTERS.includes(ch)) return false;
+    }
+    return false;
+}
+
+function checkCheckSourced(args) {
+    const word = args.find(turnsOnCheckSourced);
+    if (word === undefined) return null;
+    return block(
+        `Blocked: \`shellcheck ${word}\` turns on --check-sourced, which reports on every file a script sources and ` +
+            'quotes its lines, so a script that sources .env or a file in the home folder prints it back. ' +
+            'Run shellcheck without -a; -x on its own prints nothing from a sourced file.'
     );
 }
 
@@ -621,6 +738,7 @@ function blockConfigReach(what) {
 function assignedNameRefusal(cmd, name) {
     if (name === undefined) return blockSettingsEnvOverwrite(`${cmd}`);
     if (reachesConfig(name)) return blockConfigReach(`${cmd} ${name}`);
+    if (assignsShellcheckOpts(name)) return blockShellcheckEnv(`${cmd} ${name}`);
     if (name.includes('GIT_CONFIG') || /[$`*?[{]/.test(name)) return blockSettingsEnvOverwrite(`${cmd} ${name}`);
     return null;
 }
@@ -1847,6 +1965,8 @@ function checkSegment(words, state) {
             if (name !== undefined) return blockSettingsEnvOverwrite(`${name}=${inlineEnv[name]}`);
             const reach = Object.keys(inlineEnv).find(reachesConfig);
             if (reach !== undefined) return blockConfigReach(`${reach}=${inlineEnv[reach]}`);
+            const opts = Object.keys(inlineEnv).find(assignsShellcheckOpts);
+            if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
             return null;
         }
         // A command name the shell builds with braces or wildcards: brace groups
@@ -1971,9 +2091,12 @@ function checkSegment(words, state) {
 
     const reach = Object.keys(inlineEnv).find(reachesConfig);
     if (reach !== undefined) return blockConfigReach(`${reach}=${inlineEnv[reach]} ${w[0]}`);
+    // `SHELLCHECK_OPTS=-a shellcheck ...`, `env SHELLCHECK_OPTS=./.env shellcheck x.sh`.
+    const opts = Object.keys(inlineEnv).find(assignsShellcheckOpts);
+    if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]} ${w[0]}`);
     const cmd = basename(w[0]);
     const args = w.slice(1);
-    if (xargsFed && (cmd === 'git' || cmd === 'node' || cmd === 'nodejs' || SHELLS.has(cmd))) {
+    if (xargsFed && (cmd === 'git' || cmd === 'node' || cmd === 'nodejs' || SHELLS.has(cmd) || SECRET_PRINTERS.has(cmd))) {
         return block(`Blocked: \`xargs ${cmd}\`; xargs adds arguments read at run time, so this hook cannot check the ${cmd} command line. Write it out in full.`);
     }
     if (xargsFed && REMOVERS.has(cmd)) {
@@ -1991,6 +2114,10 @@ function checkSegment(words, state) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
             const eq = a.indexOf('=');
             if (eq !== -1 && reachesConfig(a.slice(0, eq))) return blockConfigReach(`${cmd} ${a}`);
+            // `export SHELLCHECK_OPTS=-a` reaches every later shellcheck, and so does a bare `export SHELLCHECK_OPTS`.
+            if ((eq !== -1 || exports) && assignsShellcheckOpts(eq === -1 ? a : a.slice(0, eq))) {
+                return blockShellcheckEnv(`${cmd} ${a}`);
+            }
             if (!exports && eq !== -1 && a.slice(0, eq).includes('GIT_CONFIG')) return blockSettingsEnvOverwrite(`${cmd} ${a}`);
             if (unexports && removesSettingsEnv(eq === -1 ? a : a.slice(0, eq))) {
                 const flags = args.filter((o) => o.startsWith('-') || o.startsWith('+'));
@@ -2116,7 +2243,10 @@ function checkSegment(words, state) {
     }
 
     if (ECHOING_CHECKERS.has(cmd)) {
-        const r = checkReader(cmd, args, stdinFrom) ?? checkCheckerOutside(cmd, args, stdinFrom);
+        const r =
+            checkReader(cmd, args, stdinFrom) ??
+            checkCheckerOutside(cmd, args, stdinFrom) ??
+            (cmd === 'shellcheck' ? checkCheckSourced(args) : null);
         if (r) return r;
     }
     if (cmd === 'bats') {
@@ -2137,6 +2267,8 @@ function checkSegment(words, state) {
         if (redirected !== undefined) return blockSecretRedirect('git', redirected);
         const overwritten = (words.outs ?? []).find((o) => PROTECTED_WRITE_TARGETS.test(o));
         if (overwritten !== undefined) return blockProtectedRedirect('git', overwritten);
+        const gitConfigWrite = (words.outs ?? []).find((o) => writesGitConfig(o, Boolean(state.cwdMoved), Boolean(state.cwdInHooks)));
+        if (gitConfigWrite !== undefined) return blockGitConfigRedirect('git', gitConfigWrite);
         if (state.linking && gitChangesFolder(args)) {
             return block(
                 'Blocked: `git -C DIR` on a line that also runs ln, mv or cp: DIR may have become a link out of the checkout ' +
@@ -2155,7 +2287,14 @@ function checkSegment(words, state) {
     }
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
     if (SHELLS.has(cmd)) return checkShell(cmd, args, words, state);
-    if (cmd === 'eval') return checkCommand(args.join(' '), Object.create(state));
+    // bash opens a redirection written on eval before eval runs its text, so
+    // every command in the text inherits it: `eval git diff HEAD >.env` writes
+    // .env as `git diff HEAD >.env` does. The text is checked with it.
+    if (cmd === 'eval') {
+        const outs = words.outs ?? [];
+        const carried = stdinFrom !== undefined || outs.length ? { carriedRedirects: { outs, stdinFrom } } : {};
+        return checkCommand(args.join(' '), Object.assign(Object.create(state), carried));
+    }
     // `trap 'exec <.env' DEBUG` runs its action in this shell later, as eval
     // would now. The rest of the words are still read below.
     if (cmd === 'trap') {
@@ -2210,6 +2349,19 @@ export function checkCommand(command, outer = {}) {
     // substitutions are checked before the segments around them, and a
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
     const segments = tokenize(command);
+    // A redirection on the eval that runs this text applies to every command in it.
+    if (outer.carriedRedirects) for (const words of segments) attachRedirects(words, outer.carriedRedirects);
+    // The functions the line defines (also inside eval text, which runs in this
+    // shell) and every segment a call of one may run, kept on the state so an
+    // eval's text and a substitution see the ones around them.
+    state.functions = new Set([...(outer.functions ?? []), ...definedFunctions(command)]);
+    state.knownSegments = [...(outer.knownSegments ?? []), ...segments, ...evalTextSegments(segments)];
+    // A directory change anywhere in the line makes a relative `config` or hook path a possible git file.
+    if (segments.some(changesDirectory)) state.cwdMoved = true;
+    // A change into a folder that may be .git/hooks makes any relative file written after it a hook.
+    if (segments.some((seg) => changesDirectory(seg) && seg.some((x) => x.split('/').some((part) => partIs(part, 'hooks'))))) {
+        state.cwdInHooks = true;
+    }
     // A substitution runs with the CDPATH of the line around it
     // (`CDPATH=/tmp; x="$(cd x && git log -1)"`), so it is kept on the state
     // passed down: the substitution's own text does not name it.
@@ -2236,9 +2388,116 @@ export function checkCommand(command, outer = {}) {
         if (r) return r;
     }
     spreadGroupRedirects(segments);
+    if (!state.rechecking) {
+        for (const words of segments) {
+            const r = checkFunctionCallRedirect(words, state);
+            if (r) return r;
+        }
+    }
     for (const words of segments) {
         const r = checkSegment(words, state);
         if (r) return r;
+    }
+    return null;
+}
+
+/** Add the stdin file and output targets of `from` to the segment `words`. */
+function attachRedirects(words, from) {
+    if (from.stdinFrom !== undefined && words.stdinFrom === undefined) words.stdinFrom = from.stdinFrom;
+    if (from.outs?.length) words.outs = [...(words.outs ?? []), ...from.outs];
+}
+
+// A shell function's name: `f() { ...; }` (also `f () ...`) and `function f ...`.
+// A name starts only after a character that cannot be part of one, so a long
+// word is tried once from its start, not from every character in it.
+const FUNCTION_NAME_CHAR = String.raw`[^\s;&|()<>'"\x60$={}\\]`;
+const FUNCTION_NAME = `${FUNCTION_NAME_CHAR}+`;
+const POSIX_FUNCTION = new RegExp(`(?<!${FUNCTION_NAME_CHAR})(${FUNCTION_NAME})\\s*\\(\\s*\\)`, 'g');
+const KEYWORD_FUNCTION = new RegExp(`(?<![\\w-])function\\s+(${FUNCTION_NAME})`, 'g');
+
+/**
+ * The names of the shell functions `command` defines. The raw text is read,
+ * quotes included, so a function defined inside eval text
+ * (`eval 'f() { git diff HEAD; }'`) counts too. A name found where no function
+ * is defined only makes more calls checked, which can only refuse more.
+ */
+function definedFunctions(command) {
+    const names = new Set();
+    for (const m of command.matchAll(POSIX_FUNCTION)) names.add(m[1]);
+    for (const m of command.matchAll(KEYWORD_FUNCTION)) names.add(m[1]);
+    return names;
+}
+
+/** The command word of a segment, past assignments and shell keywords, or undefined. */
+function commandWord(words) {
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (isAssignment(w) || KEYWORDS.has(w) || w === 'coproc') continue;
+        // `time -p f >.env`: the keyword takes -p and --, and the call after it carries the redirection.
+        if (w === 'time') {
+            while (words[i + 1] === '-p' || words[i + 1] === '--') i++;
+            continue;
+        }
+        return w;
+    }
+    return undefined;
+}
+
+// How deep evalTextSegments() reads an eval inside eval text.
+const MAX_EVAL_DEPTH = 4;
+
+/**
+ * The segments of the text each eval in `segments` runs, and of any eval in
+ * that text. eval runs its text in this shell, so a function it defines
+ * (`eval 'f() { git diff HEAD; }'; f >.env`) runs those commands when called.
+ */
+function evalTextSegments(segments, depth = 0) {
+    const out = [];
+    for (const words of segments) {
+        spend();
+        const at = words.findIndex((w) => !isAssignment(w) && !KEYWORDS.has(w));
+        if (at === -1 || words[at] !== 'eval') continue;
+        const inner = tokenize(words.slice(at + 1).join(' '));
+        out.push(...inner);
+        if (depth + 1 < MAX_EVAL_DEPTH) out.push(...evalTextSegments(inner, depth + 1));
+    }
+    return out;
+}
+
+/**
+ * A redirection written on the call of a shell function (`f >.env`, `f <.env`)
+ * applies to every command the function's body runs, so `f() { git diff HEAD; };
+ * f >.env` truncates .env as `git diff HEAD >.env` does, and a body may call a
+ * function defined after it. Where each body starts and ends is not tracked:
+ * every segment the line holds (and those of the lines around it and of eval
+ * text) is checked again as though the call's redirection were written on it,
+ * which reads more commands than the shell would and can only refuse more. A
+ * descriptor form (`2>&1`) and /dev/null name no file and pass as they do on
+ * the plain command. The checks made this way do not look for calls again.
+ */
+function checkFunctionCallRedirect(call, state) {
+    const name = commandWord(call);
+    if (name === undefined || !state.functions?.has(name)) return null;
+    if (call.stdinFrom === undefined && !(call.outs ?? []).length) return null;
+    for (const body of state.knownSegments ?? []) {
+        spend();
+        const copy = Object.assign(body.slice(), {
+            stdinFrom: body.stdinFrom,
+            hereString: body.hereString,
+            heredocBody: body.heredocBody,
+            pipedFrom: body.pipedFrom,
+            outs: body.outs ?? [],
+        });
+        attachRedirects(copy, call);
+        const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true }));
+        if (r) {
+            return {
+                ...r,
+                reason:
+                    `\`${name}\` is a shell function called with a redirection, and bash applies it to every command ` +
+                    `the function runs, so each is checked as though the redirection were written on it. ${r.reason}`,
+            };
+        }
     }
     return null;
 }
