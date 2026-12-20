@@ -2495,8 +2495,6 @@ function evalTextSegments(segments, depth = 0) {
     return out;
 }
 
-// Words that start or close a loop, which can run a call again after a segment written later on the line.
-
 /**
  * A redirection written on the call of a shell function (`f >.env`, `f <.env`)
  * applies to every command the function's body runs, so `f() { git diff HEAD; };
