@@ -148,10 +148,14 @@ const allowed = [
     'test -f ~/.config/appbox-signing/cosign.key && wc -c ~/.config/appbox-signing/cosign.key',
     'cosign public-key --key cosign.key',
     'gh secret set SIGNING_SECRET -R Danathar/appbox < cosign.key',
-    // a redirection that names no secret file, after a command, a group or an exec,
+    // a redirection that names no file, after a command, a group or an exec,
     // a group with no git in it, and a trap whose action is an ordinary command
-    'git log -1 >out.txt',
     'git log -1 2>&1',
+    'git log -1 >/dev/null',
+    'git log -1 &>/dev/null',
+    'git log -1 >&2',
+    'git log -1 >&-',
+    'git log -1 >/dev/stderr',
     '{ git log -1; } 2>&1',
     '{ echo hi; } >out.txt; git log -1',
     'coproc { git log -1; } 2>&1',
@@ -351,11 +355,7 @@ const allowed = [
     'declare -n r=x; for declare in a; do :; done; git log -1',
     'grep -n x README.md; for x in a; do :; done; git log -1',
     'declare s=a-n; for s in a; do :; done; git log -1',
-    // git output into a file that merely looks like git's configuration is fine
-    'git log -1 >config',
-    'git log -1 >docs/config.txt',
-    'git diff HEAD >docs/hooks/notes.txt',
-    'git log -1 >/tmp/hooks/notes.txt',
+    // reading git's configuration is fine
     'cat .git/config',
     // shellcheck -x alone prints nothing from a sourced file; -s takes a value, so `-sa` is `-s a`
     'shellcheck -x scripts/x.sh',
@@ -364,22 +364,15 @@ const allowed = [
     'shellcheck -sa x.sh',
     'grep -n SHELLCHECK_OPTS README.md',
     'echo SHELLCHECK_OPTS',
-    // a call of a shell function or an eval with no file to redirect to, or with a redirection that names none
-    'f() { echo hi; }; f >out; git diff HEAD',
+    // a call of a shell function or an eval with no file to redirect to, or with a redirection that names none;
     'f() { git diff HEAD; }; f',
     'f() { git diff HEAD; }; f >/dev/null',
     'f() { git diff HEAD; }; f 2>&1',
     'eval git diff HEAD 2>&1',
     'eval git diff HEAD >/dev/null',
     "eval 'f() { git diff HEAD; }'; f 2>&1",
-    // only git's own configuration file, in a .git or git folder, counts as one
-    'git log -1 >.git/notes.txt',
-    'git log -1 >git/notes.txt',
-    'git log -1 >docs/config',
     // a descriptor number after a cd into .git/hooks names no file
     'cd .git/hooks && git log -1 >&10',
-    // a folder named hooks that the line does not cd into makes nothing a hook
-    'ls hooks && git log -1 >notes.txt',
     // only shellcheck reads -a as --check-sourced, and `--` alone is no prefix of it
     'checkbashisms -a x.sh',
     'shfmt -a x.sh',
@@ -394,12 +387,15 @@ const allowed = [
     // the body's own stdin wins over the call's, and a call's stdin with no output is checked on its own
     'f() { git log --stdin <x.txt; }; f <.env',
     'f() { git log -1; }; f <README.md',
-    // after a cd, a file named hooks is not under a hooks folder
-    'cd src && git log -1 >hooks',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
 const blocked = [
+    // a git command after a function call's file redirection can run again through recursion or a loop, so it is refused too
+    ['f() { echo hi; }; f >out; git diff HEAD', /redirect/i],
+    ['f() if true; then echo hi; fi; f >out; git diff HEAD', /redirect/i],
+    ['f() { echo hi; }; f >out && git log -1', /redirect/i],
+    ['h() { git show HEAD:x; h >.git/hooks/pre-commit; git show HEAD:x; }; h', /redirect/i],
     // the update script and the other machine scripts
     ['host/appbox-update', /appbox-update/],
     ['./host/appbox-update', /appbox-update/],
@@ -1304,6 +1300,38 @@ const blocked = [
     // an assignment that does not export still sets SHELLCHECK_OPTS, and so does an array element
     ['readonly SHELLCHECK_OPTS=-a', /SHELLCHECK_OPTS/],
     ['declare SHELLCHECK_OPTS[0]=-a', /SHELLCHECK_OPTS/],
+    // a pre-approved git command's output may not be written to any file (atomic-image-builder#1056):
+    // `--format` and `git show REV:FILE` choose the text, so the write could replace this hook
+    ['git log -1 >.claude/hooks/guard-bash.mjs', /output redirection to \.claude\/hooks\/guard-bash\.mjs/],
+    ['git log -1 >>.claude/hooks/guard-bash.mjs', /output redirection to \.claude\/hooks\/guard-bash\.mjs/],
+    ['git show HEAD~1:.claude/hooks/guard-bash.mjs >.claude/hooks/guard-bash.mjs', /output redirection/],
+    ['git log -1 >notes.txt', /output redirection to notes\.txt/],
+    ['git show HEAD >notes.txt', /output redirection to notes\.txt/],
+    ['git log -1 >out.txt', /output redirection to out\.txt/],
+    ['git log -1 &>out.txt', /output redirection to out\.txt/],
+    ['git log -1 >&out.txt', /output redirection to out\.txt/],
+    ['git log -1 >|out.txt', /output redirection to out\.txt/],
+    ['git log -1 2>out.txt', /output redirection to out\.txt/],
+    ['git diff HEAD >/tmp/x', /output redirection to \/tmp\/x/],
+    ['git status >.github/workflows/ci.yml', /output redirection/],
+    ['git log -1 >config', /output redirection to config/],
+    ['git log -1 >docs/config.txt', /output redirection/],
+    ['git diff HEAD >docs/hooks/notes.txt', /output redirection/],
+    ['git log -1 >/tmp/hooks/notes.txt', /output redirection/],
+    ['git log -1 >.git/notes.txt', /output redirection/],
+    ['git log -1 >git/notes.txt', /output redirection/],
+    ['git log -1 >docs/config', /output redirection/],
+    ['ls hooks && git log -1 >notes.txt', /output redirection/],
+    ['cd src && git log -1 >hooks', /output redirection/],
+    ['git log -1 >/dev/nullx', /output redirection/],
+    ['{ git log -1; } >notes.txt', /output redirection/],
+    ['( git log -1 ) >notes.txt', /output redirection/],
+    ['eval git log -1 >notes.txt', /output redirection/],
+    ['f() { git log -1; }; f >notes.txt', /shell function called with a redirection/],
+    ['f() { git log -1; }; f >>.claude/hooks/guard-bash.mjs', /shell function called with a redirection/],
+    // a loop can come back to the call after a later git command defined the body it runs
+    ['for i in 1 2; do f >notes.txt; f() { git log -1; }; done', /shell function called with a redirection/],
+    ['git log -1 >notes.txt', /Read the output in the transcript, and write files with the Edit or Write tool\./],
     // each refusal names what was written and says what to do instead
     ['git log -1 >>.git/config', /`git` with an output redirection to \.git\/config/],
     ['git log -1 >>.git/config', /\(\.git\/config, \.git\/hooks\/, ~\/\.gitconfig, ~\/\.config\/git\/config\)\. A pre-approved/],

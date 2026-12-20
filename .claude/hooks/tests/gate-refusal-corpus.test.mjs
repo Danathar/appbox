@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '7afc6d4e14deba7bfa8afad8c9360cc40a6fa82f6f8f60299e863226ac7c38aa';
+const CORPUS_SHA256 = '2a14e453e78403860a0ddca4bb225fd3fdfebfa7eed5dc3e988276a373a252a9';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -32,8 +32,15 @@ const corpus = JSON.parse(raw.toString('utf8'));
 // reads an array list's `(` as a subshell, so `x=("$(git log -1)")` looks like
 // a command word that might be `cd`. Reading the list as words would also let
 // `x=($[GIT_CONFIG_COUNT=0])` overwrite the settings env, so the owner keeps it
-// refused. Each id is asserted to still be refused.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
+// refused. A git command written after a function call's file redirection is
+// refused too, since a recursive function or a loop can run it again under the
+// call's write (`h(){ ...; h >hook; ...; git show HEAD:x; }; h`), as akmods does.
+// Each id is asserted to still be refused.
+const OVER_REFUSED = new Set([
+    'allow-quoted-substitution-array',
+    'allow-function-call-redirect-no-gated-command',
+    'allow-function-call-compound-body-no-gated-command',
+]);
 
 const KNOWN_GAPS = new Set([
     'brace-expansion',

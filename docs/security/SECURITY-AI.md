@@ -121,6 +121,12 @@ features is blocked.
   `.git/config`, `.git/hooks/`, `~/.gitconfig` or `~/.config/git/config` is
   refused, because a pre-approved `git log` can print any text and the next
   `git status` would then run a program the text names.
+- **Any file write through Git:** a git command's output redirected into any
+  other file is refused too (`git log -1 >notes.txt`,
+  `git log -1 >>.claude/hooks/guard-bash.mjs`), because the printed text could
+  replace the guard itself, which runs before every later Bash call, or any
+  file the Edit and Write rules ask about. A descriptor such as `2>&1` and
+  `/dev/null` name no file and stay allowed.
 - **Checker options:** `shellcheck -a` (`--check-sourced`) and any assignment
   to `SHELLCHECK_OPTS` are refused, because they make shellcheck print the
   lines of every file a script sources, a secret file included. `xargs` in
@@ -217,8 +223,8 @@ features is blocked.
   on its own, also inside `eval` or a `trap` action.
 
 The shared refusal tests record known gaps: ordinary brace expansion of
-operands is not refused, and a redirection is refused only when it names a
-secret file. The hook is a mistake-catching aid, not a sandbox; follow the
+operands is not refused, and a write by redirection is refused for a git
+command, not for every program. The hook is a mistake-catching aid, not a sandbox; follow the
 agent rules even when a command passes it.
 
 ## 2. Secrets

@@ -129,6 +129,13 @@
 //     pre-approved git status runs). After a `cd` in the line, a relative `config`
 //     counts too, and so does any relative file after a cd into a folder that may
 //     be .git/hooks.
+//   - Any other file as the target of a git command's output redirection
+//     (`git log -1 >notes.txt`, `git log -1 >>.claude/hooks/guard-bash.mjs`,
+//     `git show HEAD~1:FILE >FILE`). The pre-approved git reads print text that
+//     --format or a revision chooses, so the write could replace this hook,
+//     which .claude/settings.json runs before every later Bash call, or any
+//     file the Edit and Write rules ask about. A descriptor (`2>&1`, `>&2`,
+//     `>&-`), /dev/null, /dev/stdout and /dev/stderr name no file and pass.
 //   - shellcheck's --check-sourced (`-a`, in a cluster such as `-xa`, or any prefix
 //     of the long option down to `--ch`): it prints every line of a file a script
 //     sources, and a here-string script (`shellcheck -x -a - <<<'source ./.env'`)
@@ -532,6 +539,26 @@ function blockGitConfigRedirect(what, file) {
             '(.git/config, .git/hooks/, ~/.gitconfig, ~/.config/git/config). A pre-approved git command can print any ' +
             'text, so the write could add a core.fsmonitor, pager or diff program that the next git status or git diff ' +
             "runs. Leave git's configuration alone; ask the owner if it needs a change."
+    );
+}
+
+// Output redirection targets that name no file: a descriptor (`2>&1`, `>&10`),
+// a closed one (`>&-`), the null device and the terminal streams, and the
+// placeholder the reader puts for a process substitution (`> >(cat)`).
+const NO_FILE_TARGET = /^(\d+|-|\/dev\/null|\/dev\/stdout|\/dev\/stderr|\/dev\/fd\/N)$/;
+
+/** Whether an output redirection target names a file the shell would create, truncate or extend. */
+function writesFile(target) {
+    return !NO_FILE_TARGET.test(target);
+}
+
+/** Any file that a pre-approved git command's output would overwrite or append to, by a redirection. */
+function blockFileRedirect(what, file) {
+    return block(
+        `Blocked: \`${what}\` with an output redirection to ${file}. A pre-approved git command can print any text ` +
+            '(`git log --format=...`, `git show REV:FILE`), so writing its output to a file can replace this hook, ' +
+            'a script it runs or any file the Edit and Write rules ask about, with no prompt. Read the output in the ' +
+            'transcript, and write files with the Edit or Write tool.'
     );
 }
 
@@ -2269,6 +2296,10 @@ function checkSegment(words, state) {
         if (overwritten !== undefined) return blockProtectedRedirect('git', overwritten);
         const gitConfigWrite = (words.outs ?? []).find((o) => writesGitConfig(o, Boolean(state.cwdMoved), Boolean(state.cwdInHooks)));
         if (gitConfigWrite !== undefined) return blockGitConfigRedirect('git', gitConfigWrite);
+        // `git log -1 >.claude/hooks/guard-bash.mjs` replaces this hook with text
+        // --format chose, so any file named as git's output is refused.
+        const written = (words.outs ?? []).find(writesFile);
+        if (written !== undefined) return blockFileRedirect('git', written);
         if (state.linking && gitChangesFolder(args)) {
             return block(
                 'Blocked: `git -C DIR` on a line that also runs ln, mv or cp: DIR may have become a link out of the checkout ' +
