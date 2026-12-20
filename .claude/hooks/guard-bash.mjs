@@ -552,15 +552,20 @@ function writesFile(target) {
     return !NO_FILE_TARGET.test(target);
 }
 
-/** Any file that a pre-approved git command's output would overwrite or append to, by a redirection. */
+/** Any file that a pre-approved command's output would overwrite or append to, by a redirection. */
 function blockFileRedirect(what, file) {
     return block(
-        `Blocked: \`${what}\` with an output redirection to ${file}. A pre-approved git command can print any text ` +
-            '(`git log --format=...`, `git show REV:FILE`), so writing its output to a file can replace this hook, ' +
-            'a script it runs or any file the Edit and Write rules ask about, with no prompt. Read the output in the ' +
-            'transcript, and write files with the Edit or Write tool.'
+        `Blocked: \`${what}\` with an output redirection to ${file}. A pre-approved command can print any text ` +
+            '(`git log --format=...`, `git show REV:FILE`, `shellcheck --version`), so writing its output to a file can ' +
+            'replace this hook, a script it runs or any file the Edit and Write rules ask about, with no prompt. Read ' +
+            'the output in the transcript, and write files with the Edit or Write tool.'
     );
 }
+
+// The commands .claude/settings.json allows without a prompt. The shell opens
+// an output redirection before the command starts, so each of them can be made
+// to write any file with text of its own choosing.
+const PREAPPROVED_WRITERS = new Set(['git', 'shellcheck', 'actionlint', 'bats', 'bash', 'node', 'nodejs']);
 
 /** A protected file that git's output would overwrite or append to, by a redirection. */
 function blockProtectedRedirect(what, file) {
@@ -2251,6 +2256,15 @@ function checkSegment(words, state) {
             if (/^(GIT_|NODE_|PAGER$|EDITOR$|VISUAL$)/.test(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
         }
         return null;
+    }
+
+    // `shellcheck --version >.claude/hooks/guard-bash.mjs` truncates the hook
+    // before shellcheck starts, as `git log -1 >FILE` does: git's own redirect
+    // checks run first (below) for their specific reasons, and the rest refuse
+    // any file a pre-approved command or machine script is told to write.
+    if (cmd !== 'git' && (PREAPPROVED_WRITERS.has(cmd) || machineScript(w[0]))) {
+        const written = (words.outs ?? []).find(writesFile);
+        if (written !== undefined) return blockFileRedirect(cmd, written);
     }
 
     // The repository's machine scripts, run directly.
