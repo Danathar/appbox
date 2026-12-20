@@ -696,6 +696,16 @@ const blocked = [
     ['git log -1 >.claude/settings.json', /output redirection/],
     ['git log -1 >>.claude/settings.json', /output redirection/],
     ['>.claude/settings.json git log -1', /output redirection/],
+    // every pre-approved command can print text of its own choosing, so a redirection
+    // of its output into any file is refused, one row per command in PREAPPROVED_WRITERS
+    ['git log -1 >out.txt', /`git` with an output redirection to out\.txt/],
+    ['shellcheck --version >.claude/hooks/guard-bash.mjs', /`shellcheck` with an output redirection to \.claude\/hooks\/guard-bash\.mjs/],
+    ['actionlint -version >out.txt', /`actionlint` with an output redirection to out\.txt/],
+    ['bats --version >out.txt', /`bats` with an output redirection to out\.txt/],
+    ['bash --version >out.txt', /`bash` with an output redirection to out\.txt/],
+    ['node --version >out.txt', /`node` with an output redirection to out\.txt/],
+    ['nodejs --version >out.txt', /`nodejs` with an output redirection to out\.txt/],
+    ['bats --version >>out.txt', /`bats` with an output redirection to out\.txt/],
     ['bash -s x < .env', /secret/],
     ['bash --rcfile .env -i', /secret/],
     // a secret file redirected into or out of git: `git log --stdin` prints the
