@@ -135,10 +135,7 @@
 //     --format or a revision chooses, so the write could replace this hook,
 //     which .claude/settings.json runs before every later Bash call, or any
 //     file the Edit and Write rules ask about. A descriptor (`2>&1`, `>&2`,
-//     `>&-`), /dev/null, /dev/stdout and /dev/stderr name no file and pass. On
-//     a function call's redirection, a git command written after the call on
-//     the same line, with no loop that could come back to it, is not charged
-//     with the call's write to a plain file.
+//     `>&-`), /dev/null, /dev/stdout and /dev/stderr name no file and pass.
 //   - shellcheck's --check-sourced (`-a`, in a cluster such as `-xa`, or any prefix
 //     of the long option down to `--ch`): it prints every line of a file a script
 //     sources, and a here-string script (`shellcheck -x -a - <<<'source ./.env'`)
@@ -2301,7 +2298,7 @@ function checkSegment(words, state) {
         if (gitConfigWrite !== undefined) return blockGitConfigRedirect('git', gitConfigWrite);
         // `git log -1 >.claude/hooks/guard-bash.mjs` replaces this hook with text
         // --format chose, so any file named as git's output is refused.
-        const written = state.afterCall ? undefined : (words.outs ?? []).find(writesFile);
+        const written = (words.outs ?? []).find(writesFile);
         if (written !== undefined) return blockFileRedirect('git', written);
         if (state.linking && gitChangesFolder(args)) {
             return block(
@@ -2424,7 +2421,7 @@ export function checkCommand(command, outer = {}) {
     spreadGroupRedirects(segments);
     if (!state.rechecking) {
         for (const words of segments) {
-            const r = checkFunctionCallRedirect(words, state, segments);
+            const r = checkFunctionCallRedirect(words, state);
             if (r) return r;
         }
     }
@@ -2499,7 +2496,6 @@ function evalTextSegments(segments, depth = 0) {
 }
 
 // Words that start or close a loop, which can run a call again after a segment written later on the line.
-const LOOP_WORDS = new Set(['for', 'select', 'while', 'until', 'do', 'done']);
 
 /**
  * A redirection written on the call of a shell function (`f >.env`, `f <.env`)
@@ -2512,12 +2508,10 @@ const LOOP_WORDS = new Set(['for', 'select', 'while', 'until', 'do', 'done']);
  * descriptor form (`2>&1`) and /dev/null name no file and pass as they do on
  * the plain command. The checks made this way do not look for calls again.
  */
-function checkFunctionCallRedirect(call, state, segments = []) {
+function checkFunctionCallRedirect(call, state) {
     const name = commandWord(call);
     if (name === undefined || !state.functions?.has(name)) return null;
     if (call.stdinFrom === undefined && !(call.outs ?? []).length) return null;
-    const at = segments.indexOf(call);
-    const looping = segments.some((seg) => seg.some((w) => LOOP_WORDS.has(w)));
     for (const body of state.knownSegments ?? []) {
         spend();
         const copy = Object.assign(body.slice(), {
@@ -2528,13 +2522,7 @@ function checkFunctionCallRedirect(call, state, segments = []) {
             outs: body.outs ?? [],
         });
         attachRedirects(copy, call);
-        // A segment written after the call on the same line, with no loop that
-        // could come back to the call, runs after the call has returned
-        // (`f() { echo hi; }; f >out; git diff HEAD`), so the call's write to a
-        // plain file does not reach it. Secret, protected and git configuration
-        // targets are still checked on it, as before.
-        const afterCall = at !== -1 && !looping && segments.indexOf(body) > at;
-        const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true, afterCall }));
+        const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true }));
         if (r) {
             return {
                 ...r,

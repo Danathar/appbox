@@ -365,10 +365,6 @@ const allowed = [
     'grep -n SHELLCHECK_OPTS README.md',
     'echo SHELLCHECK_OPTS',
     // a call of a shell function or an eval with no file to redirect to, or with a redirection that names none;
-    // a git command written after the call, with no loop around it, runs after the call's write is closed
-    'f() { echo hi; }; f >out; git diff HEAD',
-    'f() if true; then echo hi; fi; f >out; git diff HEAD',
-    'f() { echo hi; }; f >out && git log -1',
     'f() { git diff HEAD; }; f',
     'f() { git diff HEAD; }; f >/dev/null',
     'f() { git diff HEAD; }; f 2>&1',
@@ -395,6 +391,11 @@ const allowed = [
 
 // Commands the guard must refuse, each with a fragment of the reason.
 const blocked = [
+    // a git command after a function call's file redirection can run again through recursion or a loop, so it is refused too
+    ['f() { echo hi; }; f >out; git diff HEAD', /redirect/i],
+    ['f() if true; then echo hi; fi; f >out; git diff HEAD', /redirect/i],
+    ['f() { echo hi; }; f >out && git log -1', /redirect/i],
+    ['h() { git show HEAD:x; h >.git/hooks/pre-commit; git show HEAD:x; }; h', /redirect/i],
     // the update script and the other machine scripts
     ['host/appbox-update', /appbox-update/],
     ['./host/appbox-update', /appbox-update/],

@@ -32,8 +32,15 @@ const corpus = JSON.parse(raw.toString('utf8'));
 // reads an array list's `(` as a subshell, so `x=("$(git log -1)")` looks like
 // a command word that might be `cd`. Reading the list as words would also let
 // `x=($[GIT_CONFIG_COUNT=0])` overwrite the settings env, so the owner keeps it
-// refused. Each id is asserted to still be refused.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
+// refused. A git command written after a function call's file redirection is
+// refused too, since a recursive function or a loop can run it again under the
+// call's write (`h(){ ...; h >hook; ...; git show HEAD:x; }; h`), as akmods does.
+// Each id is asserted to still be refused.
+const OVER_REFUSED = new Set([
+    'allow-quoted-substitution-array',
+    'allow-function-call-redirect-no-gated-command',
+    'allow-function-call-compound-body-no-gated-command',
+]);
 
 const KNOWN_GAPS = new Set([
     'brace-expansion',
