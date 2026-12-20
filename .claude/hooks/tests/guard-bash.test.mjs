@@ -372,6 +372,30 @@ const allowed = [
     'eval git diff HEAD 2>&1',
     'eval git diff HEAD >/dev/null',
     "eval 'f() { git diff HEAD; }'; f 2>&1",
+    // only git's own configuration file, in a .git or git folder, counts as one
+    'git log -1 >.git/notes.txt',
+    'git log -1 >git/notes.txt',
+    'git log -1 >docs/config',
+    // a descriptor number after a cd into .git/hooks names no file
+    'cd .git/hooks && git log -1 >&10',
+    // a folder named hooks that the line does not cd into makes nothing a hook
+    'ls hooks && git log -1 >notes.txt',
+    // only shellcheck reads -a as --check-sourced, and `--` alone is no prefix of it
+    'checkbashisms -a x.sh',
+    'shfmt -a x.sh',
+    'shellcheck -- x.sh',
+    // a variable whose name only contains SHELLCHECK_OPTS sets nothing shellcheck reads
+    'MY_SHELLCHECK_OPTS=-a; git log -1',
+    'SHELLCHECK_OPTSX=-a; git log -1',
+    'MY_SHELLCHECK_OPTS=-a shellcheck x.sh',
+    'SHELLCHECK_OPTSX=-a shellcheck x.sh',
+    // declaring the name without a value or an export sets nothing
+    'declare SHELLCHECK_OPTS',
+    // the body's own stdin wins over the call's, and a call's stdin with no output is checked on its own
+    'f() { git log --stdin <x.txt; }; f <.env',
+    'f() { git log -1; }; f <README.md',
+    // after a cd, a file named hooks is not under a hooks folder
+    'cd src && git log -1 >hooks',
 ];
 
 // Commands the guard must refuse, each with a fragment of the reason.
@@ -1255,6 +1279,45 @@ const blocked = [
     ["eval 'f() { git diff HEAD; }'; f >.env", /shell function called with a redirection/],
     ["eval 'f() { git log --stdin; }'; f <.env", /shell function called with a redirection/],
     ["eval 'f() { git diff HEAD; }'; eval f >.env", /shell function called with a redirection/],
+    // the call is found past assignments and keywords before it
+    ['f() { git diff HEAD; }; X=1 f >.env', /shell function called with a redirection/],
+    ['f() { git diff HEAD; }; if f >.env; then :; fi', /shell function called with a redirection/],
+    ['f() { git diff HEAD; }; coproc f >.env', /shell function called with a redirection/],
+    ['f() { git diff HEAD; }; time -p f >.env', /shell function called with a redirection/],
+    ['f() { git diff HEAD; }; time -- f >.env', /shell function called with a redirection/],
+    ['f() { git diff HEAD; }; time -p -- f >.env', /shell function called with a redirection/],
+    // the call's redirection is added to the body's own, which stay checked with it
+    ['f() { git log -1 >.env; }; f >out.txt', /shell function called with a redirection/],
+    // a redirection on eval adds to the ones in its text and does not replace them
+    ["eval 'git log -1 >.env' >out.txt", /secret file \.env/],
+    // xargs hands node and yq arguments this hook cannot read
+    ['ls | xargs yq .', /xargs yq/],
+    ['ls | xargs node x.js', /xargs node/],
+    ['ls | xargs nodejs x.js', /xargs nodejs/],
+    // a relative file after a cd into .git/hooks is a hook unless it is a descriptor number
+    ['cd .git/hooks && git log -1 >hook1', /configuration or a hook/],
+    ['cd .git/hooks && git log -1 >1hook', /configuration or a hook/],
+    ['cd .git/hooks && git log -1 >post-', /configuration or a hook/],
+    // after a cd, a file under any folder named hooks may be a hook
+    ['cd src && git log -1 >hooks/post-checkout', /configuration or a hook/],
+    ['cd src && git log -1 >sub/hooks/post-checkout', /configuration or a hook/],
+    // an assignment that does not export still sets SHELLCHECK_OPTS, and so does an array element
+    ['readonly SHELLCHECK_OPTS=-a', /SHELLCHECK_OPTS/],
+    ['declare SHELLCHECK_OPTS[0]=-a', /SHELLCHECK_OPTS/],
+    // each refusal names what was written and says what to do instead
+    ['git log -1 >>.git/config', /`git` with an output redirection to \.git\/config/],
+    ['git log -1 >>.git/config', /\(\.git\/config, \.git\/hooks\/, ~\/\.gitconfig, ~\/\.config\/git\/config\)\. A pre-approved/],
+    ['git log -1 >>.git/config', /core\.fsmonitor, pager or diff program/],
+    ['git log -1 >>.git/config', /ask the owner if it needs a change\./],
+    ['SHELLCHECK_OPTS=-a; git log -1', /`SHELLCHECK_OPTS=-a` sets SHELLCHECK_OPTS/],
+    ['SHELLCHECK_OPTS=-a shellcheck x.sh', /`SHELLCHECK_OPTS=-a shellcheck` sets SHELLCHECK_OPTS/],
+    ['export SHELLCHECK_OPTS=-a', /`export SHELLCHECK_OPTS=-a` sets SHELLCHECK_OPTS/],
+    ['read SHELLCHECK_OPTS <<<"-a"', /`read SHELLCHECK_OPTS` sets SHELLCHECK_OPTS/],
+    ['SHELLCHECK_OPTS=-a shellcheck x.sh', /that its command line does not show \(`-a` prints every line of a file a script/],
+    ['SHELLCHECK_OPTS=-a shellcheck x.sh', /Give shellcheck its options on its own command line\./],
+    ['shellcheck -a x.sh', /quotes its lines, so a script that sources \.env or a file in the home folder/],
+    ['shellcheck -a x.sh', /Run shellcheck without -a; -x on its own prints nothing from a sourced file\./],
+    ['f() { git diff HEAD; }; f >.env', /the function runs, so each is checked as though the redirection were written on it\./],
 ];
 
 for (const command of allowed) {
