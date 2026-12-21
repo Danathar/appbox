@@ -143,6 +143,10 @@
 //     SHELLCHECK_OPTS, which shellcheck reads as extra options and operands, is
 //     refused wherever it stands (in front of a command, through env, as a
 //     statement, with export/declare, read, `printf -v`, a for loop variable).
+//   - An assignment to BATS_FORMATTER or BATS_REPORT_FILENAME, wherever it stands
+//     (`BATS_FORMATTER=/tmp/x bats tests/unit`, `export BATS_FORMATTER=/tmp/x`):
+//     bats runs the first as a program and writes its report to the second, so
+//     either one runs a file outside the checkout or replaces this hook.
 //   - A redirection on eval (`eval git diff HEAD >.env`, `eval '...' <.env`)
 //     applies to every command its text runs, and one on the call of a shell
 //     function (`f() { git diff HEAD; }; f >.env`, also `function f`, a compound
@@ -597,6 +601,27 @@ function blockShellcheckEnv(what) {
     );
 }
 
+// bats runs the program BATS_FORMATTER names as its formatter (the same as
+// `-F /tmp/x`) and writes its report to the path BATS_REPORT_FILENAME names, so
+// `BATS_FORMATTER=/tmp/x bats tests/unit` runs a file outside the checkout and
+// `BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats ...` replaces this
+// hook, while the command line names neither. The shell keeps a set variable for
+// later calls, so an assignment is refused wherever it stands, whatever its value.
+const BATS_ENV = /^BATS_(FORMATTER|REPORT_FILENAME)\+?$/;
+
+/** Whether a variable name (`n`, `n+`, `n[0]`) assigns a bats variable that names a program or a file. */
+function assignsBatsEnv(name) {
+    const open = name.endsWith(']') ? name.indexOf('[') : -1;
+    return BATS_ENV.test(open === -1 ? name : name.slice(0, open));
+}
+
+function blockBatsEnv(what) {
+    return block(
+        `Blocked: \`${what}\` sets BATS_FORMATTER or BATS_REPORT_FILENAME, which bats reads as a program to run and a ` +
+            'file to write that its command line does not show. Give bats its options on its own command line.'
+    );
+}
+
 // shellcheck's short options that take a value: the rest of a cluster is that value (`-sa` is `-s a`).
 const SHELLCHECK_VALUE_LETTERS = 'iefoPsSWC';
 
@@ -771,6 +796,7 @@ function assignedNameRefusal(cmd, name) {
     if (name === undefined) return blockSettingsEnvOverwrite(`${cmd}`);
     if (reachesConfig(name)) return blockConfigReach(`${cmd} ${name}`);
     if (assignsShellcheckOpts(name)) return blockShellcheckEnv(`${cmd} ${name}`);
+    if (assignsBatsEnv(name)) return blockBatsEnv(`${cmd} ${name}`);
     if (name.includes('GIT_CONFIG') || /[$`*?[{]/.test(name)) return blockSettingsEnvOverwrite(`${cmd} ${name}`);
     return null;
 }
@@ -1999,6 +2025,8 @@ function checkSegment(words, state) {
             if (reach !== undefined) return blockConfigReach(`${reach}=${inlineEnv[reach]}`);
             const opts = Object.keys(inlineEnv).find(assignsShellcheckOpts);
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
+            const bats = Object.keys(inlineEnv).find(assignsBatsEnv);
+            if (bats !== undefined) return blockBatsEnv(`${bats}=${inlineEnv[bats]}`);
             return null;
         }
         // A command name the shell builds with braces or wildcards: brace groups
@@ -2126,6 +2154,9 @@ function checkSegment(words, state) {
     // `SHELLCHECK_OPTS=-a shellcheck ...`, `env SHELLCHECK_OPTS=./.env shellcheck x.sh`.
     const opts = Object.keys(inlineEnv).find(assignsShellcheckOpts);
     if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]} ${w[0]}`);
+    // `BATS_FORMATTER=/tmp/x bats tests/unit`, `env BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats tests/unit`.
+    const batsEnv = Object.keys(inlineEnv).find(assignsBatsEnv);
+    if (batsEnv !== undefined) return blockBatsEnv(`${batsEnv}=${inlineEnv[batsEnv]} ${w[0]}`);
     const cmd = basename(w[0]);
     const args = w.slice(1);
     if (xargsFed && (cmd === 'git' || cmd === 'node' || cmd === 'nodejs' || SHELLS.has(cmd) || SECRET_PRINTERS.has(cmd))) {
@@ -2149,6 +2180,9 @@ function checkSegment(words, state) {
             // `export SHELLCHECK_OPTS=-a` reaches every later shellcheck, and so does a bare `export SHELLCHECK_OPTS`.
             if ((eq !== -1 || exports) && assignsShellcheckOpts(eq === -1 ? a : a.slice(0, eq))) {
                 return blockShellcheckEnv(`${cmd} ${a}`);
+            }
+            if ((eq !== -1 || exports) && assignsBatsEnv(eq === -1 ? a : a.slice(0, eq))) {
+                return blockBatsEnv(`${cmd} ${a}`);
             }
             if (!exports && eq !== -1 && a.slice(0, eq).includes('GIT_CONFIG')) return blockSettingsEnvOverwrite(`${cmd} ${a}`);
             if (unexports && removesSettingsEnv(eq === -1 ? a : a.slice(0, eq))) {

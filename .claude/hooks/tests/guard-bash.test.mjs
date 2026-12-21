@@ -382,6 +382,9 @@ const allowed = [
     'SHELLCHECK_OPTSX=-a; git log -1',
     'MY_SHELLCHECK_OPTS=-a shellcheck x.sh',
     'SHELLCHECK_OPTSX=-a shellcheck x.sh',
+    // a variable whose name only contains a bats variable's name sets nothing bats reads
+    'MY_BATS_FORMATTER=/tmp/x bats tests/unit',
+    'BATS_FORMATTERX=/tmp/x; bats tests/unit',
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
     // the body's own stdin wins over the call's, and a call's stdin with no output is checked on its own
@@ -1258,6 +1261,17 @@ const blocked = [
     ['read SHELLCHECK_OPTS <<<"-a"', /SHELLCHECK_OPTS/],
     ['printf -v SHELLCHECK_OPTS %s -a', /SHELLCHECK_OPTS/],
     ['for SHELLCHECK_OPTS in -a; do :; done', /SHELLCHECK_OPTS/],
+    // BATS_FORMATTER runs a program and BATS_REPORT_FILENAME names the file bats writes, neither on its command line
+    ['BATS_FORMATTER=/tmp/x bats tests/unit', /BATS_FORMATTER/],
+    ['env BATS_FORMATTER=/tmp/x bats tests/unit', /BATS_FORMATTER/],
+    ['BATS_FORMATTER=/tmp/x; bats tests/unit', /BATS_FORMATTER/],
+    ['export BATS_FORMATTER=/tmp/x; bats tests/unit', /BATS_FORMATTER/],
+    ['export BATS_FORMATTER', /BATS_FORMATTER/],
+    ['declare -x BATS_FORMATTER=/tmp/x', /BATS_FORMATTER/],
+    ['read BATS_FORMATTER <<<"/tmp/x"', /BATS_FORMATTER/],
+    ['BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats --report-formatter tap tests/unit', /BATS_REPORT_FILENAME/],
+    ['BATS_REPORT_FILENAME+=x; bats tests/unit', /BATS_REPORT_FILENAME/],
+    ['readonly BATS_REPORT_FILENAME[0]=notes.txt', /BATS_REPORT_FILENAME/],
     // xargs hands the printing programs file names this hook cannot read
     ['echo ~/.pypirc | xargs shellcheck', /xargs shellcheck/],
     ['xargs -a list.txt shellcheck', /xargs shellcheck/],
