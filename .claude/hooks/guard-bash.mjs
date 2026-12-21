@@ -2210,6 +2210,9 @@ function checkSegment(words, state) {
                 }
                 if (reachesConfig(target)) return blockConfigReach(`${cmd} -n ${a}`);
                 if (removesSettingsEnv(target)) return blockSettingsEnvOverwrite(`${cmd} -n ${a}`);
+                // `local -n r=BATS_REPORT_FILENAME; r=x` and `declare -n r=SHELLCHECK_OPTS; r=-a` set them through the reference.
+                if (assignsShellcheckOpts(target)) return blockShellcheckEnv(`${cmd} -n ${a}`);
+                if (assignsBatsEnv(target)) return blockBatsEnv(`${cmd} -n ${a}`);
                 // `declare -n r=n; r=HOME=5` is arithmetic when n is an integer variable.
                 if (state.integers.has(variableName(target))) return blockIntegerInput(`${cmd} -n ${a}`);
             }
