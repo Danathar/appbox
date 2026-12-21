@@ -131,7 +131,10 @@ features is blocked.
   to `SHELLCHECK_OPTS` are refused, because they make shellcheck print the
   lines of every file a script sources, a secret file included. `xargs` in
   front of shellcheck, actionlint, bats, shfmt, checkbashisms, jq or yq is
-  refused too, since the file names arrive at run time.
+  refused too, since the file names arrive at run time. An assignment to
+  `BATS_FORMATTER` or `BATS_REPORT_FILENAME` is refused as well, because bats
+  runs the first as a program and writes its report to the second, which can
+  replace the guard.
 - **Redirection on `eval` or a function call:** a redirection written on
   `eval` or on a call of a shell function applies to every command the text or
   the body runs, so each is checked as though the redirection were written on
