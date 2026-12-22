@@ -347,7 +347,7 @@ rebuild_skipped=0
 # `set -u` a local would be unset by then and fail the trap.
 tmp_ini=""
 rebuild_box() {
-    local digest pinned old_image running app missing=0
+    local digest pinned old_image running app marker missing=0
 
     # Pull and verify before touching the box, then recreate from that exact
     # digest with pull=false. `assemble --replace` deletes the old box first,
@@ -358,7 +358,19 @@ rebuild_box() {
     digest="$(podman image inspect -f '{{.Digest}}' "${image}")"
     pinned="${image%:*}@${digest}"
     echo "Verifying signature of ${pinned}"
-    "${cosign}" verify --key "${pubkey}" "${pinned}" > /dev/null
+    # (cosign is an external command: testing it leaves errexit alone.) The
+    # box stays as it is. Say so, but only for a failed signature check: a
+    # failed pull is usually the network still coming up. The rebuild is
+    # retried every retry_hours, so the notice goes out once a day.
+    if ! "${cosign}" verify --key "${pubkey}" "${pinned}" > /dev/null; then
+        marker="${state_dir}/sigfail-$(date +%F)"
+        if [ ! -e "${marker}" ]; then
+            notify -u critical "apps update blocked: image signature check failed" \
+                "The new image was not installed and the box is unchanged. See: journalctl --user -u appbox-update"
+            touch "${marker}"
+        fi
+        exit 1
+    fi
 
     old_image="$(podman inspect -f '{{.Image}}' "${box}")"
 
@@ -394,7 +406,7 @@ rebuild_box() {
         exit 1
     fi
     exec 8>&-
-    rm -f "${state_dir}"/nudged-* "${state_dir}"/offered-*
+    rm -f "${state_dir}"/nudged-* "${state_dir}"/offered-* "${state_dir}"/sigfail-*
 
     # If an install failed during init (flaky network), its launcher was not
     # exported. Retry the ini's init hook once (when it has one), then export

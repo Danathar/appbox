@@ -90,9 +90,13 @@ order within each section. Tick items off or delete them as they are done.
   install is never pushed, so it doesn't conflict with the licensing rule.
   This catches package and launcher renames before they reach a machine.
 
-- [ ] **Notify on update failure.** If the service fails for good (network or
-  verification failures after its retries), only the journal says so. An
-  `OnFailure=` unit that runs `notify-send` would surface it.
+- [ ] **Notify on update failure.** A failed signature check now sends a
+  critical notification, once a day (a failed rebuild, a missing launcher and
+  a box waiting on an open app already had one). Still silent: a failed pull
+  (on purpose: it fails on every lid-open while the network comes up) and a
+  failed in-place app download or install, which only the journal records. An
+  `OnFailure=` unit would also fire on those expected offline failures, so it
+  is not planned.
 
 - [ ] **Back up Signal data.** Recreates keep `~/.config/Signal`, but a lost
   or wiped disk means re-linking with no history. Decide whether it belongs
