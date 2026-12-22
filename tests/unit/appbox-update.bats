@@ -416,6 +416,47 @@ assert_no_rebuild() {
   [[ "$output" != *"apps box updated"* ]]
 }
 
+@test "a failed signature check notifies critically once a day and leaves the box alone" {
+  box_age_days 7
+  export STUB_COSIGN_EXIT=1
+  run_update
+  [ "$status" -ne 0 ]
+  [ "$(count_calls 'notify-send .*-u critical apps update blocked: image signature check failed')" -eq 1 ]
+  [[ "$(calls)" == *"See: journalctl --user -u appbox-update"* ]]
+  [[ "$(calls)" != *"distrobox assemble"* ]]
+  [[ "$(calls)" != *"Updating the apps box"* ]]
+  [ -e "$(state_dir)/sigfail-$(date +%F)" ]
+  # The next hourly retry fails the same way and says nothing more today.
+  rm -f "$(state_dir)/rebuild-attempt"
+  run_update
+  [ "$status" -ne 0 ]
+  [ "$(count_calls '^cosign verify')" -eq 2 ]
+  [ "$(count_calls 'notify-send .*apps update blocked')" -eq 1 ]
+  # Yesterday's notice does not count for today.
+  rm -f "$(state_dir)/rebuild-attempt" "$(state_dir)/sigfail-$(date +%F)"
+  touch "$(state_dir)/sigfail-2000-01-01"
+  run_update
+  [ "$(count_calls 'notify-send .*apps update blocked')" -eq 2 ]
+}
+
+@test "a failed pull does not notify" {
+  box_age_days 7
+  export STUB_PULL_EXIT=125
+  run_update
+  [ "$status" -ne 0 ]
+  [[ "$(calls)" != *"notify-send"* ]]
+  [ ! -e "$(state_dir)/sigfail-$(date +%F)" ]
+}
+
+@test "a rebuild clears the signature failure markers" {
+  box_age_days 7
+  mkdir -p "$(state_dir)"
+  touch "$(state_dir)/sigfail-2000-01-01"
+  run_update
+  assert_rebuild_exit
+  [ ! -e "$(state_dir)/sigfail-2000-01-01" ]
+}
+
 @test "a failed pull aborts before the box is touched" {
   box_age_days 7
   export STUB_PULL_EXIT=125
