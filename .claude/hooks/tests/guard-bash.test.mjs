@@ -389,6 +389,11 @@ const allowed = [
     'BATS_FORMATTERX=/tmp/x; bats tests/unit',
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
+    'declare BATS_FORMATTER',
+    // a name with an unclosed subscript is no valid name, so bash sets nothing
+    'declare -x BATS_FORMATTER[x',
+    // `<&FILE` with a word that is no descriptor is an ambiguous redirect: it reads nothing and writes nothing
+    'git log -1 <&README.md',
     // the body's own stdin wins over the call's, and a call's stdin with no output is checked on its own
     'f() { git log --stdin <x.txt; }; f <.env',
     'f() { git log -1; }; f <README.md',
@@ -1378,6 +1383,15 @@ const blocked = [
     ['read SHELLCHECK_OPTS <<<"-a"', /`read SHELLCHECK_OPTS` sets SHELLCHECK_OPTS/],
     ['SHELLCHECK_OPTS=-a shellcheck x.sh', /that its command line does not show \(`-a` prints every line of a file a script/],
     ['SHELLCHECK_OPTS=-a shellcheck x.sh', /Give shellcheck its options on its own command line\./],
+    ['BATS_FORMATTER=/tmp/x; git log -1', /`BATS_FORMATTER=\/tmp\/x` sets BATS_FORMATTER/],
+    ['BATS_FORMATTER=/tmp/x bats tests/unit', /`BATS_FORMATTER=\/tmp\/x bats` sets BATS_FORMATTER/],
+    ['export BATS_FORMATTER=/tmp/x', /`export BATS_FORMATTER=\/tmp\/x` sets BATS_FORMATTER/],
+    ['read BATS_FORMATTER <<<"/tmp/x"', /`read BATS_FORMATTER` sets BATS_FORMATTER/],
+    ['BATS_FORMATTER=/tmp/x bats tests/unit', /file to write that its command line does not show\. Give bats its options on its own command line\./],
+    ['shellcheck --version >notes.txt', /\(`git log --format=\.\.\.`, `git show REV:FILE`, `shellcheck --version`\), so writing its output to a file can/],
+    // a file whose name only ends like a descriptor or `-` is still a file
+    ['git log -1 >notes2', /output redirection to notes2\./],
+    ['git log -1 >out-', /output redirection to out-\./],
     ['shellcheck -a x.sh', /quotes its lines, so a script that sources \.env or a file in the home folder/],
     ['shellcheck -a x.sh', /Run shellcheck without -a; -x on its own prints nothing from a sourced file\./],
     ['f() { git diff HEAD; }; f >.env', /the function runs, so each is checked as though the redirection were written on it\./],
