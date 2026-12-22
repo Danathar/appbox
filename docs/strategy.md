@@ -61,25 +61,29 @@ under a running Signal is a failure.
 
 ## Current priorities
 
-From [TODO.md](TODO.md), roughly in order:
+From [TODO.md](TODO.md), roughly in order. Protecting `main` was the first
+priority and is done (see [branch-protection.md](branch-protection.md)).
+Items marked _owner_ involve signing keys, secrets or a machine, so only the
+owner can do them; the rest are open to agents.
 
-1. **Protect `main`.** A ruleset that blocks force pushes and deletion and
-   requires `test`. With no human merge gate, this is what makes the checks
-   binding.
-2. **Signed commits, verified by the updater.** So a stolen token cannot put
-   code on every machine. The allowed-signers file must live outside the
-   repository.
-3. **Back up the cosign key, or move to keyless signing** with the
+1. **Signed commits, verified by the updater** (_owner_). So a stolen token
+   cannot put code on every machine. The allowed-signers file must live
+   outside the repository.
+2. **Back up the cosign key, or move to keyless signing** (_owner_) with the
    workflow's OIDC identity, which removes the key altogether.
-4. **Make podman enforce the signature**, so a manual
+3. **Make podman enforce the signature**, so a manual
    `distrobox assemble create` is checked too.
-5. **Smoke-test the image in CI before pushing**: launchers exist, Signal
-   starts, Claude Desktop still installs in a throwaway container.
-6. **Notify on update failure** with an `OnFailure=` unit.
-7. **Shrink the weekly download** by splitting layers or using
+4. **Check the image before it is published.** The checks in `tests/e2e/`
+   (Signal and its key, the launchers, a throwaway Claude Desktop install)
+   run on every pull request, but not in the daily build that publishes the
+   image machines install (#284).
+5. **Tell the user when an update fails.** A failed rebuild and a missing
+   launcher now raise a notification; a failed image signature check still
+   only reaches the journal (#285).
+6. **Shrink the weekly download** by splitting layers or using
    `zstd:chunked`.
-8. **Roll out to the desktop**, and see whether the 14-day notification
-   becomes routine on a machine where Signal never quits.
+7. **Roll out to the desktop** (_owner_), and see whether the 14-day
+   notification becomes routine on a machine where Signal never quits.
 
 ## Keeping this page honest
 
