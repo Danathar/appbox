@@ -91,6 +91,16 @@ jobs:
           extra-args: |
             --pull=never
 
+      # Check the image before it is published. The daily run is where new
+      # Ubuntu and Signal packages arrive, and no pull request has checked
+      # them; ci.yml's E2E job already runs these checks on pull requests.
+      - name: Check the image contents
+        if: github.event_name != 'pull_request'
+        env:
+          E2E_IMAGE: ${{ steps.build_image.outputs.image-with-tag }}
+          E2E_SKIP_BUILD: '1'
+        run: bash tests/e2e/run.sh
+
       # Workaround bug where capital letters in your GitHub username make it impossible to push to GHCR.
       # https://github.com/macbre/push-to-ghcr/issues/12
       - name: Lowercase Registry
