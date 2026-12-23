@@ -391,6 +391,8 @@ const allowed = [
     'set -e; git log -1',
     'set -euo pipefail; git log -1',
     'set +a; git log -1',
+    'set -o pipefail; git log -1',
+    'set "-e"; git log -1',
     'set -a; GIT_AUTHOR_NAME=x; git log -1',
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
@@ -1294,6 +1296,19 @@ const blocked = [
     ["bash -c 'set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
     ['set -a; declare GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -a; read GIT_EXTERNAL_DIFF <<<"/tmp/evil"; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    // allexport turned on through quotes or an expanded option word
+    ['set "-a"; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ["set '-a'; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    ['set -"a"; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -\\a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ["set $'-a'; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    ["set -o allex''port; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    ['set -o allex\\port; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['o=-a; set $o; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    // a default-value expansion and a nameref assign, and so export, under allexport
+    ['set -a; : ${GIT_EXTERNAL_DIFF:=/tmp/evil}; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -a; : ${GIT_EXTERNAL_DIFF=/tmp/evil}; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -a; declare -n r=GIT_EXTERNAL_DIFF; r=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['declare -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['typeset -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['readonly BATS_REPORT_FILENAME[0]=notes.txt', /BATS_REPORT_FILENAME/],
