@@ -132,9 +132,19 @@ features is blocked.
   lines of every file a script sources, a secret file included. `xargs` in
   front of shellcheck, actionlint, bats, shfmt, checkbashisms, jq or yq is
   refused too, since the file names arrive at run time. An assignment to
-  `BATS_FORMATTER` or `BATS_REPORT_FILENAME` is refused as well, because bats
-  runs the first as a program and writes its report to the second, which can
-  replace the guard.
+  `BATS_FORMATTER`, `BATS_REPORT_FILENAME` or `BATS_REPORT_OUTPUT_DIR` is
+  refused as well, because bats runs the first as a program and writes its
+  report to the second and into the folder the third names, which can replace
+  the guard.
+- **Test runner file options:** bats writes and sources the paths it is given,
+  so `-o` or `--output`, `--gather-test-outputs-in`, `--setup-suite-file` and a
+  test file operand that name a path outside the checkout are refused, also
+  through `npx`. A report folder inside the checkout (`-o tests`) stays allowed.
+- **Allexport:** once the command text turns allexport on anywhere (`set -a`,
+  `set -o allexport`, `set -ea`), a plain assignment to a variable git or node
+  reads as a risk (`set -a; GIT_EXTERNAL_DIFF=/tmp/x; git diff HEAD~1 HEAD`) is
+  refused like `export`, and `set +a` does not undo it. `declare -x` and
+  `typeset -x` are refused the same way.
 - **Redirection on `eval` or a function call:** a redirection written on
   `eval` or on a call of a shell function applies to every command the text or
   the body runs, so each is checked as though the redirection were written on

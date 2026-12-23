@@ -387,6 +387,11 @@ const allowed = [
     // a variable whose name only contains a bats variable's name sets nothing bats reads
     'MY_BATS_FORMATTER=/tmp/x bats tests/unit',
     'BATS_FORMATTERX=/tmp/x; bats tests/unit',
+    // allexport alone, or off, exports nothing a later git reads
+    'set -e; git log -1',
+    'set -euo pipefail; git log -1',
+    'set +a; git log -1',
+    'set -a; GIT_AUTHOR_NAME=x; git log -1',
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
     'declare BATS_FORMATTER',
@@ -1278,6 +1283,19 @@ const blocked = [
     ['read BATS_FORMATTER <<<"/tmp/x"', /BATS_FORMATTER/],
     ['BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats --report-formatter tap tests/unit', /BATS_REPORT_FILENAME/],
     ['BATS_REPORT_FILENAME+=x; bats tests/unit', /BATS_REPORT_FILENAME/],
+    ['BATS_REPORT_OUTPUT_DIR=/tmp/o bats --report-formatter junit tests/unit', /BATS_REPORT_OUTPUT_DIR/],
+    ['export BATS_REPORT_OUTPUT_DIR=/tmp/o; bats --report-formatter junit tests/unit', /BATS_REPORT_OUTPUT_DIR/],
+    // allexport turns a plain assignment into an export, so a later git or bats reads it
+    ['set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -o allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -ea; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -a; GIT_EXTERNAL_DIFF=/tmp/evil; set +a; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['{ set -a; }; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ["bash -c 'set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
+    ['set -a; declare GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -a; read GIT_EXTERNAL_DIFF <<<"/tmp/evil"; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['declare -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['typeset -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['readonly BATS_REPORT_FILENAME[0]=notes.txt', /BATS_REPORT_FILENAME/],
     // a reference to one of these variables sets it when it is assigned through
     ['local -n r=BATS_REPORT_FILENAME; r=.claude/hooks/guard-bash.mjs; bats --report-formatter tap tests/unit', /`local -n r=BATS_REPORT_FILENAME` sets/],
