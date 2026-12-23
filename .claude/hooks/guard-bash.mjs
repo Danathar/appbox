@@ -2455,6 +2455,9 @@ function checkSegment(words, state) {
     if (cmd === 'eval') {
         const outs = words.outs ?? [];
         const carried = stdinFrom !== undefined || outs.length ? { carriedRedirects: { outs, stdinFrom } } : {};
+        // eval runs its text in this shell, so what the text exports (`set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/x'`)
+        // is exported for the commands after it: the text records into this line's map, not one of its own.
+        state.exportedEnv ??= {};
         return checkCommand(args.join(' '), Object.assign(Object.create(state), carried));
     }
     // `trap 'exec <.env' DEBUG` runs its action in this shell later, as eval
