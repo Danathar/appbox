@@ -162,6 +162,7 @@ const allowed = [
     'exec </dev/null; git log --stdin',
     "trap 'echo done' EXIT; git log -1",
     "trap '' INT; git log -1",
+    "trap 'rm -f /tmp/x' EXIT; git diff HEAD~1 HEAD",
     'trap -l',
     // a command's own `<` wins over the group's, as in bash
     '{ git log --stdin <README.md; } <.env',
@@ -1308,6 +1309,9 @@ const blocked = [
     // eval runs its text in this shell, so an assignment or export inside it is exported for a later git
     ["set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     ["eval 'export GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    // a trap action runs in this shell too, so an export inside it reaches a later git
+    ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' DEBUG; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' EXIT; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     // allexport turned on through quotes or an expanded option word
     ['set "-a"; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ["set '-a'; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
