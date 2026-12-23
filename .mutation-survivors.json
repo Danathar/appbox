@@ -49,6 +49,13 @@
             "original": "i < diffWordCount",
             "replacement": "i <= diffWordCount",
             "reason": "Equivalent: rest[diffWordCount] is undefined; the loop only skips it or, for the pattern flags, steps past the end, and an undefined operand is never matched by the variable search."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "ConditionalExpression",
+            "original": "eq !== -1",
+            "replacement": "true",
+            "reason": "Equivalent: with no '=' the slice is the whole operand, so the target is the operand's own name, which recordExport already recorded just before; at most the subscripted spelling is recorded under its bare name too, the same watched variable refused the same way."
         }
     ]
 }

@@ -393,6 +393,14 @@ const allowed = [
     'set +a; git log -1',
     'set -o pipefail; git log -1',
     'set "-e"; git log -1',
+    // a plain assignment, or a default-value expansion, exports nothing while allexport is off
+    'set -e; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD',
+    ': ${GIT_EXTERNAL_DIFF:=/tmp/evil}; git diff HEAD~1 HEAD',
+    // a value that merely names a watched variable exports nothing unless the declaration is a nameref
+    'export FOO=GIT_EXTERNAL_DIFF; git diff HEAD~1 HEAD',
+    'export -n r=GIT_EXTERNAL_DIFF; git diff HEAD~1 HEAD',
+    'set -a; declare r=GIT_EXTERNAL_DIFF; git diff HEAD~1 HEAD',
+    'declare -x r=GIT_EXTERNAL_DIFF s=a-n; git diff HEAD~1 HEAD',
     'set -a; GIT_AUTHOR_NAME=x; git log -1',
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
@@ -1309,6 +1317,13 @@ const blocked = [
     ['set -a; : ${GIT_EXTERNAL_DIFF:=/tmp/evil}; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -a; : ${GIT_EXTERNAL_DIFF=/tmp/evil}; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -a; declare -n r=GIT_EXTERNAL_DIFF; r=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    // a nameref declared in an option cluster, a subscripted default-value expansion, and an option word
+    // built from an expansion that follows another option
+    ['set -a; declare -gn r=GIT_EXTERNAL_DIFF; r=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -a; : ${GIT_EXTERNAL_DIFF[10]:=/tmp/evil}; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['o=-a; set +e $o; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['set -$(echo a); GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ["bash -$'a' -c 'GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
     ['declare -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['typeset -x GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['readonly BATS_REPORT_FILENAME[0]=notes.txt', /BATS_REPORT_FILENAME/],
