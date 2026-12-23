@@ -143,10 +143,19 @@
 //     SHELLCHECK_OPTS, which shellcheck reads as extra options and operands, is
 //     refused wherever it stands (in front of a command, through env, as a
 //     statement, with export/declare, read, `printf -v`, a for loop variable).
-//   - An assignment to BATS_FORMATTER or BATS_REPORT_FILENAME, wherever it stands
+//   - An assignment to BATS_FORMATTER, BATS_REPORT_FILENAME or
+//     BATS_REPORT_OUTPUT_DIR, wherever it stands
 //     (`BATS_FORMATTER=/tmp/x bats tests/unit`, `export BATS_FORMATTER=/tmp/x`):
-//     bats runs the first as a program and writes its report to the second, so
-//     either one runs a file outside the checkout or replaces this hook.
+//     bats runs the first as a program and writes its report to the second and
+//     into the folder the third names, so each runs a file outside the checkout
+//     or replaces this hook.
+//   - A plain assignment to a variable git or node reads as a risk once the command
+//     text turns allexport on anywhere (`set -a; GIT_EXTERNAL_DIFF=/tmp/x; git diff`,
+//     `set -o allexport`, `set -ea`, `bash -a -c ...`): bash exports it as `export`
+//     does. `set +a` does not take an export back and run order is not text order,
+//     so the whole text counts. `declare`, `typeset`, `local`, `readonly`, `read`,
+//     `printf -v`, `mapfile`, `for`, `select` and `getopts` export what they assign
+//     too. `declare -x` and `typeset -x` export as `export` does.
 //   - A redirection on eval (`eval git diff HEAD >.env`, `eval '...' <.env`)
 //     applies to every command its text runs, and one on the call of a shell
 //     function (`f() { git diff HEAD; }; f >.env`, also `function f`, a compound
@@ -602,12 +611,13 @@ function blockShellcheckEnv(what) {
 }
 
 // bats runs the program BATS_FORMATTER names as its formatter (the same as
-// `-F /tmp/x`) and writes its report to the path BATS_REPORT_FILENAME names, so
+// `-F /tmp/x`) and writes its report to the path BATS_REPORT_FILENAME names, in
+// the folder BATS_REPORT_OUTPUT_DIR names (the same as `-o /tmp/o`), so
 // `BATS_FORMATTER=/tmp/x bats tests/unit` runs a file outside the checkout and
 // `BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats ...` replaces this
 // hook, while the command line names neither. The shell keeps a set variable for
 // later calls, so an assignment is refused wherever it stands, whatever its value.
-const BATS_ENV = /^BATS_(FORMATTER|REPORT_FILENAME)\+?$/;
+const BATS_ENV = /^BATS_(FORMATTER|REPORT_FILENAME|REPORT_OUTPUT_DIR)\+?$/;
 
 /** Whether a variable name (`n`, `n+`, `n[0]`) assigns a bats variable that names a program or a file. */
 function assignsBatsEnv(name) {
@@ -617,8 +627,8 @@ function assignsBatsEnv(name) {
 
 function blockBatsEnv(what) {
     return block(
-        `Blocked: \`${what}\` sets BATS_FORMATTER or BATS_REPORT_FILENAME, which bats reads as a program to run and a ` +
-            'file to write that its command line does not show. Give bats its options on its own command line.'
+        `Blocked: \`${what}\` sets BATS_FORMATTER, BATS_REPORT_FILENAME or BATS_REPORT_OUTPUT_DIR, which bats reads as a program to run and a ` +
+            'file or folder to write that its command line does not show. Give bats its options on its own command line.'
     );
 }
 
@@ -1998,6 +2008,44 @@ function braceReading(word) {
     return built;
 }
 
+// Variables whose export a later git or node reads as a risk (`export GIT_EXTERNAL_DIFF=...`).
+const EXPORT_WATCHED = /^(GIT_|NODE_|PAGER$|EDITOR$|VISUAL$)/;
+
+/**
+ * Whether the command text turns allexport on anywhere: `set -a`, `set -o allexport`, a cluster such as
+ * `set -ea`, `shopt -so allexport`, a nested shell started with `-a` or `-o allexport`, also inside quotes
+ * or eval text. Bash exports on run order, not text order (a function body defined before `set -a`, a loop
+ * iteration before it), and `set +a` does not take an export back, so once the text turns it on anywhere
+ * every plain assignment to a watched variable counts as an export. A word that only looks like the option
+ * (`bash x.sh -a`) refuses more, never less.
+ */
+const ALLEXPORT_TEXT = /(?<![\w-])(?:set|shopt|(?:ba|da|z|k|a)?sh|env)\b[^;&|\n]*?\s[-+][A-Za-z]*a|allexport/;
+function mentionsAllexport(command) {
+    return ALLEXPORT_TEXT.test(command);
+}
+
+/** Record `NAME` (`NAME+` for an append) as exported when git or node would read it as a risk; `value` null when unknown. */
+function recordExport(state, name, value) {
+    const bare = name.endsWith('+') ? name.slice(0, -1) : name;
+    if (EXPORT_WATCHED.test(bare)) (state.exportedEnv ??= {})[name] = value;
+}
+
+/** The variable a `read`, `printf -v`, `for`-style operand assigns: its name without a subscript, or null. */
+function assignedVariable(operand) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(operand);
+    return m ? m[1] : null;
+}
+
+/** The operands of a builtin that assign a variable by name (`read NAME`, `printf -v NAME`, `for NAME in`, ...). */
+function assignedOperands(cmd, args) {
+    if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray') return args;
+    if (cmd === 'printf' && args.length && args[0].startsWith('-v')) return [args[0] === '-v' ? (args[1] ?? '') : args[0].slice(2)];
+    if (cmd === 'wait') return waitAssigns(args);
+    if (cmd === 'for' || cmd === 'select') return args.slice(0, 1);
+    if (cmd === 'getopts') return [(args[0] === '--' ? args.slice(1) : args)[1] ?? ''];
+    return [];
+}
+
 function checkSegment(words, state) {
     spend();
     const { stdinFrom } = words;
@@ -2027,6 +2075,10 @@ function checkSegment(words, state) {
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
             const bats = Object.keys(inlineEnv).find(assignsBatsEnv);
             if (bats !== undefined) return blockBatsEnv(`${bats}=${inlineEnv[bats]}`);
+            // Under `set -a` a plain assignment is exported as `export` does, so it is recorded the same way.
+            if (state.allexport) {
+                for (const [name, value] of Object.entries(inlineEnv)) recordExport(state, name, value);
+            }
             return null;
         }
         // A command name the shell builds with braces or wildcards: brace groups
@@ -2288,13 +2340,24 @@ function checkSegment(words, state) {
                 (state.linking ? LINKING_HINT : '')
         );
     }
-    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a)))) {
+    // Under allexport every `declare`, `typeset`, `local` and `readonly` exports what it assigns, `-x` or not.
+    if (
+        cmd === 'export' ||
+        ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a))) ||
+        (state.allexport && ['declare', 'typeset', 'local', 'readonly'].includes(cmd))
+    ) {
         for (const a of args) {
             const eq = a.indexOf('=');
-            const name = eq === -1 ? a : a.slice(0, eq);
-            if (/^(GIT_|NODE_|PAGER$|EDITOR$|VISUAL$)/.test(name)) (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
+            recordExport(state, eq === -1 ? a : a.slice(0, eq), eq === -1 ? null : a.slice(eq + 1));
         }
         return null;
+    }
+    // Under allexport `read`, `printf -v`, `for`, `mapfile`, `getopts` and the like export what they assign too.
+    if (state.allexport) {
+        for (const operand of assignedOperands(cmd, args)) {
+            const v = assignedVariable(operand);
+            if (v !== null) recordExport(state, v, null);
+        }
     }
 
     // `shellcheck --version >.claude/hooks/guard-bash.mjs` truncates the hook
@@ -2428,6 +2491,8 @@ export function checkCommand(command, outer = {}) {
     const subs = extractSubstitutions(command);
     // Whether this command line looks up the pids of Signal or Claude in a substitution (see wordHasAppPids).
     const state = Object.create(outer);
+    // Allexport anywhere in the text counts for all of it, and for any nested text, which inherits the state.
+    if (!state.allexport && mentionsAllexport(command)) state.allexport = true;
     state.appLookup = subs.some((sub) => APP_PID_LOOKUP.test(sub));
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a

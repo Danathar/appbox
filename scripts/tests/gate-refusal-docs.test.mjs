@@ -40,6 +40,7 @@ const keywords = {
     'plain-file read': ['plain file', '--no-index'],
     'redirection': ['redirection', 'git log --stdin', 'coproc', '`exec <.env`'],
     'shell expansion': ['brace'],
+    'test runner file option': ['bats', '--gather-test-outputs-in', '--setup-suite-file'],
     'unlisted program': ['setarch'],
     'wrapper': ['wrapper'],
     'write through git': ['--output='],
