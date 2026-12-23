@@ -143,8 +143,12 @@ features is blocked.
 - **Allexport:** once the command text turns allexport on anywhere (`set -a`,
   `set -o allexport`, `set -ea`), a plain assignment to a variable git or node
   reads as a risk (`set -a; GIT_EXTERNAL_DIFF=/tmp/x; git diff HEAD~1 HEAD`) is
-  refused like `export`, and `set +a` does not undo it. `declare -x` and
-  `typeset -x` are refused the same way.
+  refused like `export`, and `set +a` does not undo it. The option is also
+  read after quote removal (`set "-a"`, `set -o allex''port`), a `set` or
+  `shopt` with an expanded option word (`o=-a; set $o`) counts as turning it
+  on, and a `${NAME:=value}` expansion or an assignment through a nameref
+  (`declare -n r=GIT_EXTERNAL_DIFF; r=/tmp/x`) exports what it sets.
+  `declare -x` and `typeset -x` are refused the same way.
 - **Redirection on `eval` or a function call:** a redirection written on
   `eval` or on a call of a shell function applies to every command the text or
   the body runs, so each is checked as though the redirection were written on

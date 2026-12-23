@@ -155,7 +155,11 @@
 //     does. `set +a` does not take an export back and run order is not text order,
 //     so the whole text counts. `declare`, `typeset`, `local`, `readonly`, `read`,
 //     `printf -v`, `mapfile`, `for`, `select` and `getopts` export what they assign
-//     too. `declare -x` and `typeset -x` export as `export` does.
+//     too, and so do a `${NAME:=value}` expansion and an assignment through a
+//     nameref. The option is also read after quote removal (`set "-a"`,
+//     `set -o allex''port`), and a `set` or `shopt` with an expanded option word
+//     (`o=-a; set $o`) counts as turning it on. `declare -x` and `typeset -x`
+//     export as `export` does.
 //   - A redirection on eval (`eval git diff HEAD >.env`, `eval '...' <.env`)
 //     applies to every command its text runs, and one on the call of a shell
 //     function (`f() { git diff HEAD; }; f >.env`, also `function f`, a compound
@@ -2020,9 +2024,16 @@ const EXPORT_WATCHED = /^(GIT_|NODE_|PAGER$|EDITOR$|VISUAL$)/;
  * (`bash x.sh -a`) refuses more, never less.
  */
 const ALLEXPORT_TEXT = /(?<![\w-])(?:set|shopt|(?:ba|da|z|k|a)?sh|env)\b[^;&|\n]*?\s[-+][A-Za-z]*a|allexport/;
+// A `set` or `shopt` whose option word the shell expands (`o=-a; set $o`, `set $(printf -- -a)`) may turn it on too.
+const ALLEXPORT_EXPANDED = /(?<![\w-])(?:set|shopt)\b[^;&|\n]*?\s[^\s;&|]*[$`]/;
 function mentionsAllexport(command) {
-    return ALLEXPORT_TEXT.test(command);
+    // The text is read again after quote removal, so `set "-a"`, `set -\a`, `set $'-a'` and `allex''port` count.
+    const unquoted = command.replace(/\$(?=['"])/g, '').replace(/["'\\]/g, '');
+    return [command, unquoted].some((text) => ALLEXPORT_TEXT.test(text) || ALLEXPORT_EXPANDED.test(text));
 }
+
+// `${NAME:=value}` and `${NAME=value}` assign NAME, which allexport exports.
+const DEFAULT_ASSIGN = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?:?=/g;
 
 /** Record `NAME` (`NAME+` for an append) as exported when git or node would read it as a risk; `value` null when unknown. */
 function recordExport(state, name, value) {
@@ -2346,9 +2357,13 @@ function checkSegment(words, state) {
         ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^-[a-zA-Z]*x/.test(a))) ||
         (state.allexport && ['declare', 'typeset', 'local', 'readonly'].includes(cmd))
     ) {
+        // `set -a; declare -n r=GIT_EXTERNAL_DIFF; r=/tmp/x` assigns, and so exports, the target through the reference.
+        const nameref = cmd !== 'export' && args.some((o) => /^-[a-zA-Z]*n/.test(o));
         for (const a of args) {
             const eq = a.indexOf('=');
             recordExport(state, eq === -1 ? a : a.slice(0, eq), eq === -1 ? null : a.slice(eq + 1));
+            const target = nameref && eq !== -1 ? assignedVariable(a.slice(eq + 1)) : null;
+            if (target !== null) recordExport(state, target, null);
         }
         return null;
     }
@@ -2493,6 +2508,7 @@ export function checkCommand(command, outer = {}) {
     const state = Object.create(outer);
     // Allexport anywhere in the text counts for all of it, and for any nested text, which inherits the state.
     if (!state.allexport && mentionsAllexport(command)) state.allexport = true;
+    if (state.allexport) for (const m of command.matchAll(DEFAULT_ASSIGN)) recordExport(state, m[1], null);
     state.appLookup = subs.some((sub) => APP_PID_LOOKUP.test(sub));
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a
