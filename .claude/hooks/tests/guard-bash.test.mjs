@@ -1405,7 +1405,7 @@ const blocked = [
     ['BATS_FORMATTER=/tmp/x bats tests/unit', /`BATS_FORMATTER=\/tmp\/x bats` sets BATS_FORMATTER/],
     ['export BATS_FORMATTER=/tmp/x', /`export BATS_FORMATTER=\/tmp\/x` sets BATS_FORMATTER/],
     ['read BATS_FORMATTER <<<"/tmp/x"', /`read BATS_FORMATTER` sets BATS_FORMATTER/],
-    ['BATS_FORMATTER=/tmp/x bats tests/unit', /file to write that its command line does not show\. Give bats its options on its own command line\./],
+    ['BATS_FORMATTER=/tmp/x bats tests/unit', /file or folder to write that its command line does not show\. Give bats its options on its own command line\./],
     ['shellcheck --version >notes.txt', /\(`git log --format=\.\.\.`, `git show REV:FILE`, `shellcheck --version`\), so writing its output to a file can/],
     // a file whose name only ends like a descriptor or `-` is still a file
     ['git log -1 >notes2', /output redirection to notes2\./],
