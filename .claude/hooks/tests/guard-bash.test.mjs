@@ -402,6 +402,7 @@ const allowed = [
     'set -a; declare r=GIT_EXTERNAL_DIFF; git diff HEAD~1 HEAD',
     'declare -x r=GIT_EXTERNAL_DIFF s=a-n; git diff HEAD~1 HEAD',
     'set -a; GIT_AUTHOR_NAME=x; git log -1',
+    "set -a; eval 'FOO=bar'; git diff HEAD~1 HEAD",
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
     'declare BATS_FORMATTER',
@@ -1304,6 +1305,9 @@ const blocked = [
     ["bash -c 'set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
     ['set -a; declare GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -a; read GIT_EXTERNAL_DIFF <<<"/tmp/evil"; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    // eval runs its text in this shell, so an assignment or export inside it is exported for a later git
+    ["set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    ["eval 'export GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     // allexport turned on through quotes or an expanded option word
     ['set "-a"; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ["set '-a'; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
