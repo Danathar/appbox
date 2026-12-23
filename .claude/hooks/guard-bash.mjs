@@ -2464,6 +2464,9 @@ function checkSegment(words, state) {
     // would now. The rest of the words are still read below.
     if (cmd === 'trap') {
         const action = args.find((a) => !a.startsWith('-'));
+        // The action runs in this shell, so what it exports (`trap 'export GIT_EXTERNAL_DIFF=/tmp/x' DEBUG`)
+        // is exported for the commands after it: it records into this line's map, as eval's text does.
+        state.exportedEnv ??= {};
         const r = action === undefined ? null : checkCommand(action, Object.create(state));
         if (r) return r;
     }
