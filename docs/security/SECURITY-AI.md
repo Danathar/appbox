@@ -132,10 +132,10 @@ features is blocked.
   lines of every file a script sources, a secret file included. `xargs` in
   front of shellcheck, actionlint, bats, shfmt, checkbashisms, jq or yq is
   refused too, since the file names arrive at run time. An assignment to
-  `BATS_FORMATTER`, `BATS_REPORT_FILENAME` or `BATS_REPORT_OUTPUT_DIR` is
-  refused as well, because bats runs the first as a program and writes its
-  report to the second and into the folder the third names, which can replace
-  the guard.
+  `BATS_FORMATTER`, `BATS_PARALLEL_BINARY_NAME`, `BATS_REPORT_FILENAME` or
+  `BATS_REPORT_OUTPUT_DIR` is refused as well, because bats runs the first two
+  as programs and writes its report to the third and into the folder the fourth
+  names, which can replace the guard.
 - **Test runner file options:** bats writes and sources the paths it is given,
   so `-o` or `--output`, `--gather-test-outputs-in`, `--setup-suite-file` and a
   test file operand that name a path outside the checkout are refused, also
@@ -187,6 +187,9 @@ features is blocked.
   `--ignore-environment` and `exec -c` can remove `GIT_CONFIG` environment
   settings that enforce safe Git behavior.
 - **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
+  Assigning `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` or `BASH_ENV` is refused
+  too, because the dynamic linker, or bash, then loads code from another file
+  before a pre-approved command starts.
 - **Directory change:** `git`, `node`, `bats` or `actionlint` is refused in a
   command line where `cd`, `pushd` or `popd` may leave the checkout, as in
   `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`

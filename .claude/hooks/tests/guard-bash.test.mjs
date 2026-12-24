@@ -388,6 +388,11 @@ const allowed = [
     // a variable whose name only contains a bats variable's name sets nothing bats reads
     'MY_BATS_FORMATTER=/tmp/x bats tests/unit',
     'BATS_FORMATTERX=/tmp/x; bats tests/unit',
+    // the same for the variables that load code into a command, and reading or unsetting one loads nothing
+    'MY_BASH_ENV=/tmp/x bats tests/unit',
+    'LD_PRELOADX=/tmp/x.so; git log -1',
+    'echo "$LD_LIBRARY_PATH"; git log -1',
+    'unset LD_PRELOAD; git log -1',
     // allexport alone, or off, exports nothing a later git reads
     'set -e; git log -1',
     'set -euo pipefail; git log -1',
@@ -407,6 +412,7 @@ const allowed = [
     // declaring the name without a value or an export sets nothing
     'declare SHELLCHECK_OPTS',
     'declare BATS_FORMATTER',
+    'declare BASH_ENV',
     // a name with an unclosed subscript is no valid name, so bash sets nothing
     'declare -x BATS_FORMATTER[x',
     // `<&FILE` with a word that is no descriptor is an ambiguous redirect: it reads nothing and writes nothing
@@ -1297,6 +1303,21 @@ const blocked = [
     ['BATS_REPORT_FILENAME+=x; bats tests/unit', /BATS_REPORT_FILENAME/],
     ['BATS_REPORT_OUTPUT_DIR=/tmp/o bats --report-formatter junit tests/unit', /BATS_REPORT_OUTPUT_DIR/],
     ['export BATS_REPORT_OUTPUT_DIR=/tmp/o; bats --report-formatter junit tests/unit', /BATS_REPORT_OUTPUT_DIR/],
+    ['BATS_PARALLEL_BINARY_NAME=/tmp/x bats -j 2 tests/unit', /`BATS_PARALLEL_BINARY_NAME=\/tmp\/x bats` sets/],
+    ['export BATS_PARALLEL_BINARY_NAME=/tmp/x; bats -j 2 tests/unit', /`export BATS_PARALLEL_BINARY_NAME=\/tmp\/x` sets/],
+    // the dynamic linker and bash load the file these name before the command starts
+    ['LD_PRELOAD=/tmp/x.so git log -1', /`LD_PRELOAD=\/tmp\/x\.so git` sets LD_PRELOAD/],
+    ['LD_AUDIT=/tmp/x.so shellcheck --version', /`LD_AUDIT=\/tmp\/x\.so shellcheck` sets/],
+    ['LD_LIBRARY_PATH=/tmp/x git log -1', /`LD_LIBRARY_PATH=\/tmp\/x git` sets/],
+    ['env BASH_ENV=/tmp/x bats tests/unit', /`BASH_ENV=\/tmp\/x bats` sets/],
+    ['BASH_ENV=/tmp/x; bats tests/unit', /`BASH_ENV=\/tmp\/x` sets/],
+    ['LD_PRELOAD+=/tmp/x.so; git log -1', /`LD_PRELOAD\+=\/tmp\/x\.so` sets/],
+    ['export LD_PRELOAD=/tmp/x.so; git log -1', /`export LD_PRELOAD=\/tmp\/x\.so` sets/],
+    ['export BASH_ENV', /`export BASH_ENV` sets/],
+    ['readonly BASH_ENV[0]=/tmp/x', /`readonly BASH_ENV\[0\]=\/tmp\/x` sets/],
+    ['read BASH_ENV <<<"/tmp/x"', /`read BASH_ENV` sets/],
+    ['declare -n r=BASH_ENV; r=/tmp/x; bats tests/unit', /`declare -n r=BASH_ENV` sets/],
+    ['LD_PRELOAD=/tmp/x.so git log -1', /code from another file before it starts, pre-approved commands included\. Run the command without it\./],
     // allexport turns a plain assignment into an export, so a later git or bats reads it
     ['set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -o allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],

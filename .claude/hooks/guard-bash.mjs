@@ -143,12 +143,15 @@
 //     SHELLCHECK_OPTS, which shellcheck reads as extra options and operands, is
 //     refused wherever it stands (in front of a command, through env, as a
 //     statement, with export/declare, read, `printf -v`, a for loop variable).
-//   - An assignment to BATS_FORMATTER, BATS_REPORT_FILENAME or
-//     BATS_REPORT_OUTPUT_DIR, wherever it stands
+//   - An assignment to BATS_FORMATTER, BATS_PARALLEL_BINARY_NAME,
+//     BATS_REPORT_FILENAME or BATS_REPORT_OUTPUT_DIR, wherever it stands
 //     (`BATS_FORMATTER=/tmp/x bats tests/unit`, `export BATS_FORMATTER=/tmp/x`):
-//     bats runs the first as a program and writes its report to the second and
-//     into the folder the third names, so each runs a file outside the checkout
+//     bats runs the first two as programs and writes its report to the third and
+//     into the folder the fourth names, so each runs a file outside the checkout
 //     or replaces this hook.
+//   - An assignment to LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH or BASH_ENV, wherever
+//     it stands (`LD_PRELOAD=/tmp/x.so git log -1`, `export BASH_ENV=/tmp/x`): the
+//     dynamic linker, or bash, loads the file it names before the command starts.
 //   - A plain assignment to a variable git or node reads as a risk once the command
 //     text turns allexport on anywhere (`set -a; GIT_EXTERNAL_DIFF=/tmp/x; git diff`,
 //     `set -o allexport`, `set -ea`, `bash -a -c ...`): bash exports it as `export`
@@ -616,12 +619,13 @@ function blockShellcheckEnv(what) {
 
 // bats runs the program BATS_FORMATTER names as its formatter (the same as
 // `-F /tmp/x`) and writes its report to the path BATS_REPORT_FILENAME names, in
-// the folder BATS_REPORT_OUTPUT_DIR names (the same as `-o /tmp/o`), so
+// the folder BATS_REPORT_OUTPUT_DIR names (the same as `-o /tmp/o`). With `-j`
+// it runs the program BATS_PARALLEL_BINARY_NAME names in place of GNU parallel. So
 // `BATS_FORMATTER=/tmp/x bats tests/unit` runs a file outside the checkout and
 // `BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats ...` replaces this
 // hook, while the command line names neither. The shell keeps a set variable for
 // later calls, so an assignment is refused wherever it stands, whatever its value.
-const BATS_ENV = /^BATS_(FORMATTER|REPORT_FILENAME|REPORT_OUTPUT_DIR)\+?$/;
+const BATS_ENV = /^BATS_(FORMATTER|PARALLEL_BINARY_NAME|REPORT_FILENAME|REPORT_OUTPUT_DIR)\+?$/;
 
 /** Whether a variable name (`n`, `n+`, `n[0]`) assigns a bats variable that names a program or a file. */
 function assignsBatsEnv(name) {
@@ -631,8 +635,28 @@ function assignsBatsEnv(name) {
 
 function blockBatsEnv(what) {
     return block(
-        `Blocked: \`${what}\` sets BATS_FORMATTER, BATS_REPORT_FILENAME or BATS_REPORT_OUTPUT_DIR, which bats reads as a program to run and a ` +
+        `Blocked: \`${what}\` sets BATS_FORMATTER, BATS_PARALLEL_BINARY_NAME, BATS_REPORT_FILENAME or BATS_REPORT_OUTPUT_DIR, which bats reads as a program to run and a ` +
             'file or folder to write that its command line does not show. Give bats its options on its own command line.'
+    );
+}
+
+// The dynamic linker loads the libraries LD_PRELOAD and LD_AUDIT name, and the
+// ones it finds first under LD_LIBRARY_PATH, into a program before it starts, and
+// bash runs the file BASH_ENV names before the first line of a script such as
+// bats. So `LD_PRELOAD=/tmp/x.so git log -1` runs code from outside the checkout
+// through a pre-approved command. The shell keeps a set variable for later calls,
+// so an assignment is refused wherever it stands, whatever its value.
+const LOADER_ENV = new Set(['LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'BASH_ENV']);
+
+/** Whether a variable name (`n`, `n+`, `n[0]`) assigns a variable that loads code into a command before it starts. */
+function assignsLoaderEnv(name) {
+    return LOADER_ENV.has(variableName(name));
+}
+
+function blockLoaderEnv(what) {
+    return block(
+        `Blocked: \`${what}\` sets LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH or BASH_ENV, which make a command load ` +
+            'code from another file before it starts, pre-approved commands included. Run the command without it.'
     );
 }
 
@@ -811,6 +835,7 @@ function assignedNameRefusal(cmd, name) {
     if (reachesConfig(name)) return blockConfigReach(`${cmd} ${name}`);
     if (assignsShellcheckOpts(name)) return blockShellcheckEnv(`${cmd} ${name}`);
     if (assignsBatsEnv(name)) return blockBatsEnv(`${cmd} ${name}`);
+    if (assignsLoaderEnv(name)) return blockLoaderEnv(`${cmd} ${name}`);
     if (name.includes('GIT_CONFIG') || /[$`*?[{]/.test(name)) return blockSettingsEnvOverwrite(`${cmd} ${name}`);
     return null;
 }
@@ -2086,6 +2111,8 @@ function checkSegment(words, state) {
             if (opts !== undefined) return blockShellcheckEnv(`${opts}=${inlineEnv[opts]}`);
             const bats = Object.keys(inlineEnv).find(assignsBatsEnv);
             if (bats !== undefined) return blockBatsEnv(`${bats}=${inlineEnv[bats]}`);
+            const loader = Object.keys(inlineEnv).find(assignsLoaderEnv);
+            if (loader !== undefined) return blockLoaderEnv(`${loader}=${inlineEnv[loader]}`);
             // Under `set -a` a plain assignment is exported as `export` does, so it is recorded the same way.
             if (state.allexport) {
                 for (const [name, value] of Object.entries(inlineEnv)) recordExport(state, name, value);
@@ -2220,6 +2247,9 @@ function checkSegment(words, state) {
     // `BATS_FORMATTER=/tmp/x bats tests/unit`, `env BATS_REPORT_FILENAME=.claude/hooks/guard-bash.mjs bats tests/unit`.
     const batsEnv = Object.keys(inlineEnv).find(assignsBatsEnv);
     if (batsEnv !== undefined) return blockBatsEnv(`${batsEnv}=${inlineEnv[batsEnv]} ${w[0]}`);
+    // `LD_PRELOAD=/tmp/x.so git log -1`, `env BASH_ENV=/tmp/x bats tests/unit`.
+    const loader = Object.keys(inlineEnv).find(assignsLoaderEnv);
+    if (loader !== undefined) return blockLoaderEnv(`${loader}=${inlineEnv[loader]} ${w[0]}`);
     const cmd = basename(w[0]);
     const args = w.slice(1);
     if (xargsFed && (cmd === 'git' || cmd === 'node' || cmd === 'nodejs' || SHELLS.has(cmd) || SECRET_PRINTERS.has(cmd))) {
@@ -2246,6 +2276,9 @@ function checkSegment(words, state) {
             }
             if ((eq !== -1 || exports) && assignsBatsEnv(eq === -1 ? a : a.slice(0, eq))) {
                 return blockBatsEnv(`${cmd} ${a}`);
+            }
+            if ((eq !== -1 || exports) && assignsLoaderEnv(eq === -1 ? a : a.slice(0, eq))) {
+                return blockLoaderEnv(`${cmd} ${a}`);
             }
             if (!exports && eq !== -1 && a.slice(0, eq).includes('GIT_CONFIG')) return blockSettingsEnvOverwrite(`${cmd} ${a}`);
             if (unexports && removesSettingsEnv(eq === -1 ? a : a.slice(0, eq))) {
@@ -2277,6 +2310,7 @@ function checkSegment(words, state) {
                 // gets its own reason and not the GIT_CONFIG one.
                 if (assignsShellcheckOpts(target)) return blockShellcheckEnv(`${cmd} -n ${a}`);
                 if (assignsBatsEnv(target)) return blockBatsEnv(`${cmd} -n ${a}`);
+                if (assignsLoaderEnv(target)) return blockLoaderEnv(`${cmd} -n ${a}`);
                 if (removesSettingsEnv(target)) return blockSettingsEnvOverwrite(`${cmd} -n ${a}`);
                 // `declare -n r=n; r=HOME=5` is arithmetic when n is an integer variable.
                 if (state.integers.has(variableName(target))) return blockIntegerInput(`${cmd} -n ${a}`);
