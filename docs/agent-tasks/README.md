@@ -59,8 +59,11 @@ The marks a change carries, and how to read them:
   gh pr list -R Danathar/appbox --state all --head <branch> --json number,state,mergedAt
   ```
 
-- **Audit.** `.github/workflows/agent-audit.yml` reports agent PRs that lack a
-  closing reference or a signature. `.github/workflows/agent-signature.yml`
+- **Audit.** `.github/workflows/agent-audit.yml` reports merged agent PRs
+  that broke a rule: `dco` (a commit without sign-off), `signature` (a Hive App
+  PR without its signature line), `required-check` (a required check not green
+  at merge), `hold` (merged while labeled `hold`). It does not check for a
+  closing reference. `.github/workflows/agent-signature.yml`
   checks the signature earlier, on the open PR, as an advisory check.
 
 None of these marks is enforced on every change; the ledger is where a gap is

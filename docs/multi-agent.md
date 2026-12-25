@@ -13,7 +13,8 @@ It holds no counts, because they go stale. Every `gh` command here passes
 
 Every enrolled machine fast-forwards to `main` on its next timer run and
 runs `host/appbox-update` from it. And there is no human merge gate: a pull
-request merges once the required check `test` passes, on every tier
+request merges once the required checks `test`, `Coverage gate` and `policy-check`
+pass, on every tier
 ([risk tiers](risk-tiers.md)). Together that means an agent's merged change
 runs on the owner's machines, unread, by the next morning. Every rule below
 follows from that.
@@ -91,10 +92,10 @@ gh api repos/Danathar/appbox/pulls/<N>/comments --jq '.[] | select(.user.login =
 
 ## What decides that a change lands
 
-- **The required check.** `test` (the aggregate job in `ci.yml`) must pass.
-  It covers shellcheck, the bats tests, the node tests (including the policy
+- **The required checks.** `test`, `Coverage gate` and `policy-check` must pass.
+  `test` (the aggregate job in `ci.yml`) covers shellcheck, the bats tests, the node tests (including the policy
   check over the whole tree) and the e2e image build. The branch ruleset
-  that makes it required is set up by the owner; see
+  that makes them required is set up by the owner; see
   `docs/branch-protection.md` and [TODO](TODO.md).
 - **The serialized merge lane.** The hive merges one pull request at a time,
   each brought up to date with `main` and re-tested before it merges. A

@@ -18,8 +18,8 @@ appbox is a few shell scripts and an image definition, but:
   through Signal) and podman. The image is signature-checked before use; the
   script is not (README, "Trust tradeoff").
 - **There is no human merge gate.** appbox runs on an autonomous hive.
-  Agent pull requests merge once the required check `test` passes, on every
-  tier ([risk tiers](../risk-tiers.md)). A Tier 2 change reaches machines
+  Agent pull requests merge once the required checks `test`, `Coverage gate` and `policy-check`
+  pass, on every tier ([risk tiers](../risk-tiers.md)). A Tier 2 change reaches machines
   without anyone reading it. The policies, the tests and the e2e image build
   are the gate, and the reviewer agent is the only reader.
 - **The image is public.** `ghcr.io/danathar/appbox` must never carry a
@@ -328,7 +328,8 @@ Enforced by `policies/workflow-permissions.json`:
 Also:
 
 - No workflow pushes to `main`, approves a pull request, or merges one. The
-  hive merges once the required check passes.
+  hive merges once the required checks `test`, `Coverage gate` and `policy-check`
+  pass.
 - Only `build-appbox.yml` holds `packages: write` and reads
   `SIGNING_SECRET`, and only in steps that skip on pull requests.
 - Pull requests build the image but never push or sign it.
@@ -340,7 +341,7 @@ Without the owner's explicit, in-conversation instruction, an agent never:
 - weakens a check that forms the gate: a policy, the floor in
   `scripts/check-policies.mjs`, a test (adding a `skip`, deleting a case,
   stubbing out the signature check), `risk-config.json`, a workflow's
-  permissions, or the required `test` check. Agents propose these in a pull
+  permissions, or a required check (`test`, `Coverage gate` and `policy-check`). Agents propose these in a pull
   request that says plainly that it loosens a rule, and the owner can stop it
   with the `hold` label;
 - edits `.claude/settings.json` or `.claude/hooks/**` to widen what an agent
@@ -349,8 +350,8 @@ Without the owner's explicit, in-conversation instruction, an agent never:
 - bakes a proprietary app into the image;
 - force-pushes or rewrites `main` (every machine would stop updating, quietly),
   deletes branches it did not create, or pushes to another author's branch;
-- disables, deletes or renames the `test` check, or a job it depends on, to
-  make a pull request pass;
+- disables, deletes or renames a required check (`test`, `Coverage gate` and `policy-check`),
+  or a job one depends on, to make a pull request pass;
 - edits repository settings, rulesets, secrets, label definitions or deploy
   keys, or removes a `hold` label;
 - edits `LICENSE`;

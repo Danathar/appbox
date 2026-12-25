@@ -166,7 +166,9 @@ it.
 
 Run these from the repo root before opening a PR and report the exact
 commands and results in it. CI (`.github/workflows/ci.yml`) runs the same
-checks; its aggregate job `test` is the required status check.
+checks. Three status checks are required to merge: `test` (the aggregate job
+of `ci.yml`), `Coverage gate` and `policy-check`. When you add, rename or remove
+a documentation page or heading, update `docs/section-map.txt`, or `test` fails.
 
 ```sh
 # Shell lint (config in .shellcheckrc)

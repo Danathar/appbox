@@ -4,7 +4,8 @@ For the owner. How to notice each automated signal in appbox, what to check
 first, what to do, and how to stop the automation.
 
 **Two facts shape everything here.** Agent pull requests merge once the
-required check `test` passes, on every tier, with no human reading them
+required checks `test`, `Coverage gate` and `policy-check` pass,
+on every tier, with no human reading them
 ([risk tiers](risk-tiers.md)). And `main` is live: every enrolled machine
 fast-forwards to it and runs `host/appbox-update` from it within about an
 hour while awake, or after waking, once the new timer is loaded. A bad merge
@@ -77,24 +78,23 @@ gh pr list -R Danathar/appbox --state all --author app/danathar-atomic-hive --li
 
 All live in [`.github/workflows/`](../.github/workflows/). Each file's header
 comment is the source of truth for what it does; this table only names them.
-Some arrive with the ACMM onboarding pull requests and may not be on `main`
-yet.
 
-| File                     | Purpose                                                                                                         |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `build-appbox.yml`       | builds the image on pull requests; on `main`, daily and on demand also pushes, signs and verifies it            |
-| `ci.yml`                 | shellcheck, bats unit tests, node tests and the e2e image build; its aggregate job `test` is the required check |
-| `coverage-gate.yml`      | fails when shell coverage under the bats tests drops below `.coverage-thresholds.json`                          |
-| `policy-check.yml`       | runs `scripts/check-policies.mjs` and its tests ([policies](../policies/README.md))                             |
-| `labeler.yml`            | labels pull requests by the paths they touch (`.github/labeler.yml`); skips pull requests from forks            |
-| `nightly-compliance.yml` | re-runs the checks against `main` every night and reports failures in one tracking issue                        |
-| `auto-issues.yml`        | opens or updates a tracking issue when a run on `main` fails, or a scheduled one ends cancelled                 |
-| `agent-audit.yml`        | checks merged agent pull requests for a linked issue, a signature line and the expected merger                  |
-| `agent-signature.yml`    | fails an open agent pull request whose body has no hive signature line; advisory, not a required check          |
-| `auto-qa.yml`            | proposes raising coverage floors in an issue; never lowers one                                                  |
-| `ai-fix.yml`             | asks an AI agent to verify and apply review findings on request                                                 |
-| `claude.yml`             | runs Claude Code when mentioned on an issue or pull request                                                     |
-| `pr-metrics.yml`         | reports pull request metrics ([metrics](metrics.md))                                                            |
+| File                     | Purpose                                                                                                                                                                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build-appbox.yml`       | builds the image on pull requests; on `main`, daily and on demand also pushes, signs and verifies it                                                                                                                                     |
+| `ci.yml`                 | shellcheck, bats unit tests, node tests and the e2e image build; its aggregate job `test` is a required check, with `Coverage gate` and `policy-check`                                                                                   |
+| `coverage-gate.yml`      | fails when shell coverage under the bats tests drops below `.coverage-thresholds.json`                                                                                                                                                   |
+| `policy-check.yml`       | runs `scripts/check-policies.mjs` and its tests ([policies](../policies/README.md))                                                                                                                                                      |
+| `labeler.yml`            | labels pull requests by the paths they touch (`.github/labeler.yml`); skips pull requests from forks                                                                                                                                     |
+| `nightly-compliance.yml` | re-runs the checks against `main` every night and reports failures in one tracking issue                                                                                                                                                 |
+| `auto-issues.yml`        | opens or updates a tracking issue when a run on `main` fails, or a scheduled one ends cancelled                                                                                                                                          |
+| `agent-audit.yml`        | reports on merged agent pull requests: `dco` (a commit without sign-off), `signature` (a Hive App pull request without its signature line), `required-check` (a required check not green at merge), `hold` (merged while labeled `hold`) |
+| `agent-signature.yml`    | fails an open agent pull request whose body has no hive signature line; advisory, not a required check                                                                                                                                   |
+| `mutation-check.yml`     | on a pull request, mutates the changed `.mjs` lines and reports mutants the tests miss; advisory, not a required check ([quality](quality.md#mutation-check-on-changed-lines))                                                           |
+| `auto-qa.yml`            | proposes raising coverage floors in an issue; never lowers one                                                                                                                                                                           |
+| `ai-fix.yml`             | asks an AI agent to verify and apply review findings on request                                                                                                                                                                          |
+| `claude.yml`             | runs Claude Code when mentioned on an issue or pull request                                                                                                                                                                              |
+| `pr-metrics.yml`         | reports pull request metrics ([metrics](metrics.md))                                                                                                                                                                                     |
 
 Workflows that need a model credential skip cleanly when it is not set.
 
