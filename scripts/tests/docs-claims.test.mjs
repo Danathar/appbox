@@ -107,3 +107,12 @@ test('the runbook table lists exactly the workflow files', () => {
     const files = readdirSync(new URL('.github/workflows/', root)).filter((name) => /\.ya?ml$/.test(name));
     assert.deepEqual(listed.sort(), files.sort());
 });
+
+test('the README update table names every critical notification the update script sends', () => {
+    const titles = [...read('host/appbox-update').matchAll(/notify -u critical "([^"]+)"/g)].map((match) => match[1]);
+    assert.ok(titles.length, 'no critical notifications found in the update script');
+    const table = section('README.md', '## How updates reach you');
+    for (const title of titles) {
+        assert.ok(table.includes(`"${title}"`), `README update table does not name "${title}"`);
+    }
+});
