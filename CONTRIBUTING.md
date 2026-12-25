@@ -98,6 +98,9 @@ Add or update a bats test for each behaviour change in `host/` or `scripts/`,
 and update the README or `docs/` when user-visible behaviour or configuration
 changes.
 
+When you add, rename or remove a documentation page or heading, update its row in
+[docs/section-map.txt](docs/section-map.txt), or the required `test` check fails.
+
 ## Risk tiers and how changes merge
 
 appbox is worked on by an autonomous hive of AI agents as well as by people.

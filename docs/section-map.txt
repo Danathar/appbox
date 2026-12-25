@@ -4,7 +4,8 @@
 # A page lists here as [path]. Under it, every heading of that page, written as
 # the page writes it, followed by one indented line:
 #
-#   joined: <test>   a test CI runs that reads what this section states
+#   joined: <test>   a test CI runs that checks at least one statement of this
+#                    section; the rest of the section may be unchecked
 #   prose: <reason>  no test reads it
 #
 # `prose: unchecked:` marks a section that states facts about the automation (a
@@ -14,8 +15,9 @@
 #
 # scripts/tests/docs-section-map.test.mjs fails when a heading has no row, a row
 # has no heading, or a joined: test does not exist or never opens the page.
-# Tracked pages: every tracked .md file except dated records (YYYY-MM-DD*) and
-# correction-memory entries. A new page is added here in the change that adds it.
+# Tracked pages: every tracked .md file except dated records (YYYY-MM-DD*),
+# machine setup records (hosts/*.md) and correction-memory entries. A new page is
+# added here in the change that adds it.
 
 [.claude/memory/README.md]
 # Correction memory
@@ -443,26 +445,6 @@
 ## Checking on a machine
   prose: unchecked: no test reads what this section states
 ## Things you don't need
-  prose: unchecked: no test reads what this section states
-
-[hosts/aurora-think.md]
-# aurora-think (laptop)
-  prose: narrative: states no fact about the automation
-## Host
-  prose: narrative: states no fact about the automation
-## Before
-  prose: narrative: states no fact about the automation
-## What was done
-  prose: unchecked: no test reads what this section states
-## First week (2026-11-08 to 2026-11-15)
-  prose: unchecked: no test reads what this section states
-## Current configuration
-  prose: unchecked: no test reads what this section states
-### Cleanup
-  prose: unchecked: no test reads what this section states
-## Cowork
-  prose: narrative: states no fact about the automation
-## Lessons learned
   prose: unchecked: no test reads what this section states
 
 [policies/README.md]

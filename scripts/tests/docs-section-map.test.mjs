@@ -14,10 +14,12 @@ const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const MAP = 'docs/section-map.txt';
 
-// Dated records and correction-memory entries are history, not descriptions of
-// the automation. Every other tracked Markdown file is a page.
+// Dated records, machine setup records (hosts/*.md) and correction-memory entries
+// are history, not descriptions of the automation. Every other tracked Markdown
+// file is a page.
 const isPage = (path) => path.endsWith('.md')
     && !/(^|\/)\d{4}-\d{2}-\d{2}[^/]*$/.test(path)
+    && !/^hosts\/[^/]+\.md$/.test(path)
     && !(path.startsWith('.claude/memory/') && path !== '.claude/memory/README.md');
 
 // Headings of every level, outside fenced blocks.
@@ -89,7 +91,8 @@ test('the readers see headings, rows and joins', () => {
 });
 
 test('the map lists exactly the tracked pages', () => {
-    assert.deepEqual([...parseMap(read(MAP)).keys()].sort(), tracked);
+    assert.deepEqual([...parseMap(read(MAP)).keys()].sort(), tracked,
+        `${MAP} must list every tracked page and no other; add or remove its [page] block`);
 });
 
 test('every heading has a row and every row has a heading', () => {
