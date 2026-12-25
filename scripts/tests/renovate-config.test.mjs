@@ -94,6 +94,12 @@ for (const [tool, depName] of [['shellcheck', 'koalaman/shellcheck'], ['actionli
             assert.ok(filePatterns.some((p) => p.test(path)), `${path} is outside managerFilePatterns`);
             const matched = manager.matchStrings.flatMap((s) => [...text.matchAll(new RegExp(s, 'g'))]);
             assert.equal(matched.length, found, `unmatched ${tool} pin in ${path}`);
+            for (const { groups } of matched) {
+                // Without these named captures the pattern still matches, but
+                // Renovate has no version to update or leaves the checksum behind.
+                assert.match(groups?.currentValue ?? '', /^v\d/, `${path}: ${tool} version is not captured`);
+                assert.match(groups?.currentDigest ?? '', /^[0-9a-f]{64}$/, `${path}: ${tool} checksum is not captured`);
+            }
             pins += found;
         }
         assert.ok(pins > 0, `expected at least one ${tool} pin`);
