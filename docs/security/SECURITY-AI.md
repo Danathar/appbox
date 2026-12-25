@@ -189,7 +189,15 @@ features is blocked.
 - **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
   Assigning `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` or `BASH_ENV` is refused
   too, because the dynamic linker, or bash, then loads code from another file
-  before a pre-approved command starts.
+  before a pre-approved command starts. So is assigning `SHELLOPTS` or `PS4`:
+  they make bash trace a script such as `bats` and run the substitution in
+  `PS4` before each line. An `env` operand such as `BASH_FUNC_echo%%=() {...}`
+  is refused because bash imports it as a function that replaces the command
+  it names.
+- **Default-value assignment:** `${NAME:=value}` and `${NAME=value}` assign
+  `NAME`, so they are refused for every name whose plain assignment is refused,
+  such as `BASH_ENV`, `LD_PRELOAD`, `BATS_FORMATTER`, `SHELLCHECK_OPTS` and
+  `XDG_CONFIG_HOME`. `${NAME:-value}` assigns nothing and is allowed.
 - **Directory change:** `git`, `node`, `bats` or `actionlint` is refused in a
   command line where `cd`, `pushd` or `popd` may leave the checkout, as in
   `cd /tmp && git diff -- x .env`. `cd tests` and `cd "$CLAUDE_PROJECT_DIR"`
