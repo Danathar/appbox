@@ -193,7 +193,14 @@ features is blocked.
   they make bash trace a script such as `bats` and run the substitution in
   `PS4` before each line. An `env` operand such as `BASH_FUNC_echo%%=() {...}`
   is refused because bash imports it as a function that replaces the command
-  it names.
+  it names. `export -f NAME` and `declare -fx NAME` export the same kind of
+  function and are refused too (`export -nf`, which removes one, is not). So is
+  running `bats` or a machine script, directly, through a shell such as
+  `bash SCRIPT`, or as `npx bats@VERSION`, in a command that turns allexport on
+  and defines a function.
+- **`env -S` escapes:** `env` decodes escapes and `${NAME}` in its `-S` string
+  by its own rules (`\_` separates words, so `env -S 'cat\_.env'` runs
+  `cat .env`). A string holding a backslash or `${` is refused.
 - **Default-value assignment:** `${NAME:=value}` and `${NAME=value}` assign
   `NAME`, so they are refused for every name whose plain assignment is refused,
   such as `BASH_ENV`, `LD_PRELOAD`, `BATS_FORMATTER`, `SHELLCHECK_OPTS` and
