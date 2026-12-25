@@ -690,7 +690,7 @@ function blockFunctionExport(what) {
  * from the whole text, whatever the order, so this can only refuse more.
  */
 function allexportFunctionRefusal(state, what) {
-    if (!state.allexport || !state.functions?.size) return null;
+    if (!state.allexport || !state.functions.size) return null;
     return blockFunctionExport(`set -a\` on a line that also defines a function and runs \`${what}`);
 }
 

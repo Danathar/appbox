@@ -411,6 +411,14 @@ const allowed = [
     'set -a; bash host/appbox-update --show-config',
     'set -a; npx --yes bats@1.11.1 tests/unit',
     'set -a; f() { :; }; bash -n host/appbox-update',
+    // only bats and the machine scripts are read, and only npx or npm name a bats package
+    'set -a; f() { :; }; bash /tmp/other.sh',
+    'set -a; f() { :; }; echo bats@1.11.1',
+    // text after `--`, or a name holding `-n`, is not the option that removes an export
+    'export -n -f echo -- x; bats tests/unit',
+    // `-n` removes an export wherever it sits in its cluster, with or without a name after it
+    'export -fn echo; bats tests/unit',
+    'export -nf',
     // env -S decodes only its own string, not the words after it, and env without -S decodes nothing
     "env -S 'git log --format=%h -1'",
     "env -S printf '%s\\n' x",
@@ -1390,6 +1398,16 @@ const blocked = [
     ['set -a; f() { :; }; bash host/install', /The owner runs it when enrolling a machine/],
     // a `-n` after the name is read as a name, so the function is still exported
     ['export -f echo -n', /exports a shell function/],
+    ['export -f -- -n', /exports a shell function/],
+    ['export -f my-n', /exports a shell function/],
+    // bash rejects `--n`; it is not read as `-n`
+    ['export -f --n echo', /exports a shell function/],
+    // a script refused behind a shell is named with that shell
+    ['bash host/install', /Blocked: `bash host\/install`\./],
+    // `declare -n` makes a name reference, it does not remove an export
+    ['declare -n -fx echo', /exports a shell function/],
+    // the refusal names the script the shell was given
+    ['set -a; f() { :; }; bash /usr/bin/bats', /runs `\/usr\/bin\/bats`/],
     // env -S decodes its own escapes and variables: `\\_` separates words
     ["env -S 'cat\\_.env'", /`env -S cat\\_\.env` holds a backslash or `\$\{`, which env decodes by rules of its own/],
     ["env -S'cat\\_.env'", /holds a backslash/],
