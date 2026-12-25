@@ -81,7 +81,7 @@ apt-get install -y signal-desktop $(grep -Ev '^[[:space:]]*(#|$)' "${here}/appbo
 mapfile -t claude_deps < <(apt-get install -s claude-desktop |
     awk '/^Inst / && $2 != "claude-desktop" { print $2 }')
 apt-get install -y "${claude_deps[@]}"
-if dpkg-query -W -f '${Status}' claude-desktop 2> /dev/null | grep -q 'ok installed'; then
+if grep -q 'ok installed' < <(dpkg-query -W -f '${Status}' claude-desktop 2> /dev/null); then
     echo "claude-desktop must not be installed in the image" >&2
     exit 1
 fi

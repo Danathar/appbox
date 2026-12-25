@@ -585,7 +585,7 @@ test('image: the Containerfile is checked too', () => {
 
 test('image: removing the not-installed guard, or installing after it, fails', () => {
     const sh = 'scripts/appbox.sh';
-    const guard = read(sh).match(/if dpkg-query[^\n]*claude-desktop[^\n]*\n[^\n]*\n[^\n]*\n\s*fi\n/);
+    const guard = read(sh).match(/if [^\n]*dpkg-query[^\n]*claude-desktop[^\n]*\n[^\n]*\n[^\n]*\n\s*fi\n/);
     assert.ok(guard, 'guard block not found in scripts/appbox.sh');
     assert.ok(has(run({ [sh]: read(sh).replace(guard[0], '') }), /"image-no-proprietary": the check that fails the build/));
     const late = edit(sh, 'apt-get clean', 'apt-get install -y something-else\napt-get clean');

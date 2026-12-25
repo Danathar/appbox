@@ -25,7 +25,7 @@ check() {
 }
 
 installed() {
-  dpkg-query -W -f '${Status}' "$1" 2> /dev/null | grep -q 'ok installed'
+  grep -q 'ok installed' < <(dpkg-query -W -f '${Status}' "$1" 2> /dev/null)
 }
 not_installed() { ! installed "$1"; }
 
@@ -169,7 +169,7 @@ if [ "${apt_ok}" = 1 ]; then
       written="/usr/local/share/applications/${desktop}"
       check "the hook wrote ${written}" test -s "${written}"
       all_exec_launch() {
-        grep -q '^Exec=' "$1" && ! grep '^Exec=' "$1" | grep -qv "^Exec=${launch} [a-z-]* -- "
+        grep -q '^Exec=' "$1" && ! grep -qv "^Exec=${launch} [a-z-]* -- " < <(grep '^Exec=' "$1")
       }
       check "every Exec line of ${written} goes through ${launch}" all_exec_launch "${written}"
       same_exec_count() {
