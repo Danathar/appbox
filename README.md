@@ -165,8 +165,9 @@ path applies.
 | Box is 7+ days old, an app is open         | Rebuild skipped, retried every 15 minutes                      | "Weekly apps update is waiting", once                               |
 | Box is 14+ days old, an app is open        | Rebuild still skipped                                          | "apps box is N days old", once a day                                |
 | Rebuild starts / finishes                  | Box rebuilt (about a minute; launchers do not work meanwhile)  | "Updating the apps box", then "apps box updated"                    |
-| Rebuild finished but a launcher is missing | Claude install retried, launcher re-exported                   | Critical notification pointing at the journal                       |
-| Recreating the box fails during a rebuild  | Run fails; the old box may already be deleted                  | Critical notification with the journal and recreate commands        |
+| Rebuild finished but a launcher is missing | Claude install retried, launcher re-exported                   | Critical "apps box updated, but a launcher is missing" pointing at the journal |
+| The new image fails its signature check    | Box left unchanged; the rebuild is tried again after an hour   | Critical "apps update blocked: image signature check failed", once a day; see `journalctl --user -u appbox-update` |
+| Recreating the box fails during a rebuild  | Run fails; the old box may already be deleted                  | Critical "apps box rebuild failed" with the journal and recreate commands |
 
 **To check right away** instead of waiting for the timer:
 `host/appbox-update --force` rebuilds now regardless of the box's age,

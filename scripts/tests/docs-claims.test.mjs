@@ -1,5 +1,6 @@
 // Join tests: what the documentation says about the required checks, the agent
-// audit and the workflows, compared with the files that decide it (#304).
+// audit, the workflows and the update notifications, compared with the files
+// that decide it (#304).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -106,4 +107,13 @@ test('the runbook table lists exactly the workflow files', () => {
         .map((row) => row[0].match(/^`([^`]+\.ya?ml)`$/)?.[1]).filter(Boolean);
     const files = readdirSync(new URL('.github/workflows/', root)).filter((name) => /\.ya?ml$/.test(name));
     assert.deepEqual(listed.sort(), files.sort());
+});
+
+test('the README update table names every critical notification the update script sends', () => {
+    const titles = [...read('host/appbox-update').matchAll(/notify -u critical "([^"]+)"/g)].map((match) => match[1]);
+    assert.ok(titles.length, 'no critical notifications found in the update script');
+    const table = section('README.md', '## How updates reach you');
+    for (const title of titles) {
+        assert.ok(table.includes(`"${title}"`), `README update table does not name "${title}"`);
+    }
 });

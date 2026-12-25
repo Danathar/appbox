@@ -155,7 +155,7 @@
 ### Automatic recreate
   prose: unchecked: no test reads what this section states
 ## How updates reach you
-  prose: unchecked: no test reads what this section states
+  joined: scripts/tests/docs-claims.test.mjs
 ## Managing machines centrally
   prose: unchecked: no test reads what this section states
 ## Adding an app
