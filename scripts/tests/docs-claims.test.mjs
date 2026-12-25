@@ -1,5 +1,6 @@
 // Join tests: what the documentation says about the required checks, the agent
-// audit and the workflows, compared with the files that decide it (#304).
+// audit, the workflows and the update notifications, compared with the files
+// that decide it (#304).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
