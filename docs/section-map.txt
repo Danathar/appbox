@@ -27,7 +27,7 @@
 ## When to add and retire
   prose: narrative: states no fact about the automation
 ## Index
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 
 [.claude/session-summary.md]
 # Session summary
@@ -101,7 +101,7 @@
 # AGENTS.md
   prose: unchecked: no test reads what this section states
 ## What appbox is
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## Where things live
   prose: unchecked: no test reads what this section states
 ## Hard rules
@@ -139,7 +139,7 @@
 ## Commits and pull requests
   prose: unchecked: no test reads what this section states
 ## Reporting bugs and requesting features
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 
 [README.md]
 # appbox
@@ -167,9 +167,9 @@
 ## Maintained with Hive (ACMM L6)
   prose: unchecked: no test reads what this section states
 ## About this project
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## License
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 
 [docs/TODO.md]
 # To do
@@ -245,7 +245,7 @@
 ### Renaming a required check
   prose: unchecked: no test reads what this section states
 ## When there is a second reviewer
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 
 [docs/install.md]
 # Installing appbox on a machine
@@ -337,7 +337,7 @@
 # Reflections
   prose: unchecked: no test reads what this section states
 ## Where things go
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## When to write one
   prose: narrative: states no fact about the automation
 ## Format
@@ -349,7 +349,7 @@
 # PR review rubric
   joined: scripts/tests/docs-claims.test.mjs
 ## Severity levels
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## 1. Scope and tier
   prose: unchecked: no test reads what this section states
 ## 2. The image (Tier 2)
@@ -411,11 +411,11 @@
 # Strategy
   prose: unchecked: no test reads what this section states
 ## Why it exists
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## Goals
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## What it will not do
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 ## Constraints
   prose: unchecked: no test reads what this section states
 ## Current priorities
@@ -443,7 +443,7 @@
 ## Checking on a machine
   prose: unchecked: no test reads what this section states
 ## Things you don't need
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 
 [hosts/aurora-think.md]
 # aurora-think (laptop)
@@ -463,7 +463,7 @@
 ## Cowork
   prose: narrative: states no fact about the automation
 ## Lessons learned
-  prose: narrative: states no fact about the automation
+  prose: unchecked: no test reads what this section states
 
 [policies/README.md]
 # Policies as code

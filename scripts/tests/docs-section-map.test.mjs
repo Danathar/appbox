@@ -95,6 +95,8 @@ test('the map lists exactly the tracked pages', () => {
 test('every heading has a row and every row has a heading', () => {
     for (const [page, rows] of parseMap(read(MAP))) {
         const found = headings(read(page));
+        // A row is keyed by heading text, so a repeat would share the first one's row.
+        assert.deepEqual(found.filter((h, i) => found.indexOf(h) !== i), [], `${page}: repeated headings`);
         assert.deepEqual(found.filter((h) => !rows.has(h)), [], `${page}: headings with no row in ${MAP}`);
         assert.deepEqual([...rows.keys()].filter((h) => !found.includes(h)), [], `${page}: rows for missing headings`);
     }
