@@ -1111,7 +1111,7 @@ function defaultedInteger(command, integers) {
 function defaultedNameRefusal(command) {
     const assigning = new RegExp(DEFAULT_ASSIGN.source, 'y');
     let refusal = null;
-    walkExpanded(command, (text, i) => {
+    const visit = (text, i) => {
         if (refusal || text[i] !== '$' || text[i + 1] !== '{') return undefined;
         // each try can scan to the end of the text for a closing `]`
         spend();
@@ -1119,7 +1119,12 @@ function defaultedNameRefusal(command) {
         const m = assigning.exec(text);
         if (m) refusal = assignedNameRefusal('default value for', m[1]);
         return undefined;
-    });
+    };
+    // bash removes a backslash-newline before it reads `${...}`. The text is also walked as
+    // written, since joining misreads an escaped backslash at the end of a line.
+    walkExpanded(command, visit);
+    const joined = command.replace(/\\\n/g, '');
+    if (joined !== command) walkExpanded(joined, visit);
     return refusal;
 }
 
@@ -2181,7 +2186,11 @@ function checkSegment(words, state) {
                             'in place of the command it names. Run the command without it.'
                     );
                 }
-                if (!a.startsWith('-')) break;
+                if (!a.startsWith('-')) {
+                    // env takes any operand with a `=` as a setting (`a.b=1`), so more may follow.
+                    if (a.includes('=')) continue;
+                    break;
+                }
                 // `env -u GIT_CONFIG_COUNT git ...` removes the GIT_CONFIG_*
                 // settings env (.claude/settings.json) for the command it runs.
                 const unsetName =
@@ -2228,10 +2237,9 @@ function checkSegment(words, state) {
                 const alone = checkCommand(script, state);
                 if (alone) return alone;
                 const head = tokenize(script).flat();
-                // An option at the start of the string is an env option
-                // (`env --split-string '-i git log'`), so check it with env in front.
-                if (head.length && head[0].startsWith('-')) return checkSegment(['env', ...head, ...w.slice(rest)], state);
-                return checkSegment([...head, ...w.slice(rest)], state);
+                // env reads the string's words as its own options, settings and command
+                // (`env -S '-i git log'`), so check them with env in front.
+                return checkSegment(['env', ...head, ...w.slice(rest)], state);
             }
         }
         // bash's `exec -c` clears the environment just as `env -i` does.
@@ -2583,7 +2591,11 @@ export function checkCommand(command, outer = {}) {
     const state = Object.create(outer);
     // Allexport anywhere in the text counts for all of it, and for any nested text, which inherits the state.
     if (!state.allexport && mentionsAllexport(command)) state.allexport = true;
-    if (state.allexport) for (const m of command.matchAll(DEFAULT_ASSIGN)) recordExport(state, m[1], null);
+    if (state.allexport) {
+        for (const text of [command, command.replace(/\\\n/g, '')]) {
+            for (const m of text.matchAll(DEFAULT_ASSIGN)) recordExport(state, m[1], null);
+        }
+    }
     state.appLookup = subs.some((sub) => APP_PID_LOOKUP.test(sub));
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a

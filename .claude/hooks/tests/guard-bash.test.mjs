@@ -1339,6 +1339,16 @@ const blocked = [
         "env -u FOO A=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit",
         /defines a shell function that bash imports, so a script such as bats runs it in place of the command it names\. Run the command without it\./,
     ],
+    // env takes any operand with a `=` as a setting, so a later one still defines the function
+    ["env 'x-y=1' 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    ["env A%%=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    ["env a.b=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    // the words of env -S are env's own operands
+    ['env -S "\'BASH_FUNC_echo%%=() { id; }\' bats tests/unit"', /defines a shell function that bash imports/],
+    // bash joins a line continuation before it reads the expansion
+    ['set -a; : ${LD_PRELOAD\\\n:=/tmp/x.so}; git log -1', /`default value for LD_PRELOAD` sets/],
+    ['set -a; : ${BASH_\\\nENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    ['set -a; : ${GIT_EXTERNAL_DIFF\\\n:=/tmp/x}; git diff', /GIT_EXTERNAL_DIFF/],
     // a default-value expansion assigns the name, with or without the colon, also inside double quotes
     [': ${BASH_ENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
     // each expansion is read where it stands, and a later harmless one keeps the refusal
