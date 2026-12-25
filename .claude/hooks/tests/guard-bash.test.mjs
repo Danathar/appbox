@@ -397,6 +397,8 @@ const allowed = [
     'echo "$SHELLOPTS"; git log -1',
     // only an operand of env in front of its command defines a function, and text about one is data
     "echo 'BASH_FUNC_echo%%=() { :; }'; git log -1",
+    // env's operands end at its command, so the command's own -i does not clear the environment
+    'env git log -i --grep=fix -1',
     // a default for a name nothing here reads, a fallback that assigns nothing, and quoted text
     ': "${NOTES_DIR:=docs}"; git log -1',
     'echo "${BASH_ENV:-unset}"; git log -1',
