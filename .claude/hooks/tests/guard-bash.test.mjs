@@ -393,6 +393,18 @@ const allowed = [
     'LD_PRELOADX=/tmp/x.so; git log -1',
     'echo "$LD_LIBRARY_PATH"; git log -1',
     'unset LD_PRELOAD; git log -1',
+    'MY_PS4=x; git log -1',
+    'echo "$SHELLOPTS"; git log -1',
+    // only an operand of env in front of its command defines a function, and text about one is data
+    "echo 'BASH_FUNC_echo%%=() { :; }'; git log -1",
+    // env's operands end at its command, so the command's own -i does not clear the environment
+    'env git log -i --grep=fix -1',
+    // a default for a name nothing here reads, a fallback that assigns nothing, and quoted text
+    ': "${NOTES_DIR:=docs}"; git log -1',
+    'echo "${BASH_ENV:-unset}"; git log -1',
+    "echo '${BASH_ENV:=/tmp/x}'; git log -1",
+    // the quoted text stays data when a later expansion on the line is read
+    'echo \'${BASH_ENV:=/tmp/x}\' "${NOTES_DIR}"; git log -1',
     // allexport alone, or off, exports nothing a later git reads
     'set -e; git log -1',
     'set -euo pipefail; git log -1',
@@ -1318,6 +1330,38 @@ const blocked = [
     ['read BASH_ENV <<<"/tmp/x"', /`read BASH_ENV` sets/],
     ['declare -n r=BASH_ENV; r=/tmp/x; bats tests/unit', /`declare -n r=BASH_ENV` sets/],
     ['LD_PRELOAD=/tmp/x.so git log -1', /code from another file before it starts, pre-approved commands included\. Run the command without it\./],
+    // SHELLOPTS turns on tracing in a script bash runs, and bash runs the substitution in PS4
+    ["env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' bats tests/unit", /`SHELLOPTS=xtrace bats` sets/],
+    ['env SHELLOPTS=xtrace bats tests/unit', /`SHELLOPTS=xtrace bats` sets/],
+    ["PS4='$(/tmp/x)' bats tests/unit", /`PS4=\$\(\/tmp\/x\) bats` sets/],
+    ["export PS4='$(/tmp/x)'; bats tests/unit", /`export PS4=\$\(\/tmp\/x\)` sets/],
+    // bash imports the function an env operand defines
+    ["env 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    [
+        "env -u FOO A=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit",
+        /defines a shell function that bash imports, so a script such as bats runs it in place of the command it names\. Run the command without it\./,
+    ],
+    // env takes any operand with a `=` as a setting, so a later one still defines the function
+    ["env 'x-y=1' 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    ["env A%%=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    ["env a.b=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    // the words of env -S are env's own operands
+    ['env -S "\'BASH_FUNC_echo%%=() { id; }\' bats tests/unit"', /defines a shell function that bash imports/],
+    // bash joins a line continuation before it reads the expansion
+    ['set -a; : ${LD_PRELOAD\\\n:=/tmp/x.so}; git log -1', /`default value for LD_PRELOAD` sets/],
+    ['set -a; : ${BASH_\\\nENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    ['set -a; : ${GIT_EXTERNAL_DIFF\\\n:=/tmp/x}; git diff', /GIT_EXTERNAL_DIFF/],
+    // a default-value expansion assigns the name, with or without the colon, also inside double quotes
+    [': ${BASH_ENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    // each expansion is read where it stands, and a later harmless one keeps the refusal
+    [': ${NOTES_DIR:=docs} ${BASH_ENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    [': ${BASH_ENV:=/tmp/x} ${NOTES_DIR:=docs}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    [': "${LD_PRELOAD=/tmp/x.so}"; git log -1', /`default value for LD_PRELOAD` sets/],
+    ['set -a; : ${LD_PRELOAD:=/tmp/x.so}; git log -1', /`default value for LD_PRELOAD` sets/],
+    [': ${BATS_FORMATTER:=/tmp/x}; bats tests/unit', /`default value for BATS_FORMATTER` sets/],
+    [': ${SHELLCHECK_OPTS:=-a}; shellcheck x.sh', /`default value for SHELLCHECK_OPTS` sets/],
+    [': ${XDG_CONFIG_HOME:=planted}; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    [': ${GIT_CONFIG_COUNT:=0}; git log -p', /GIT_CONFIG_\*/],
     // allexport turns a plain assignment into an export, so a later git or bats reads it
     ['set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -o allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
@@ -1608,6 +1652,27 @@ test('the scans that can each run to the end of the line stop at the time budget
     } finally {
         startBudget(60 * 60 * 1000);
     }
+});
+
+test('only a `${` that the shell expands costs a try at a default-value assignment', () => {
+    // spend() reads the clock once per call while a budget runs, so clock reads count the calls.
+    const realNow = Date.now;
+    const clockReads = (command) => {
+        let reads = 0;
+        Date.now = () => {
+            reads++;
+            return realNow();
+        };
+        try {
+            assert.equal(checkCommand(command), null, command);
+        } finally {
+            Date.now = realNow;
+        }
+        return reads;
+    };
+    startBudget(60 * 60 * 1000);
+    // One `${`, plus a `$` and a `{` that open no expansion. The single-quoted line is the same words as data.
+    assert.equal(clockReads('echo "${a}" "$b" "x{y}"') - clockReads("echo '${a}' '$b' 'x{y}'"), 1);
 });
 
 test('a refused arithmetic assignment names the command and the variable', () => {
