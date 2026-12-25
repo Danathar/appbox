@@ -155,7 +155,12 @@
 //     So is one to SHELLOPTS or PS4 (`env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' bats
 //     tests/unit`): bash traces the script and runs the substitution in PS4. An
 //     env operand `BASH_FUNC_name%%=() {...}` is refused too: bash imports the
-//     function, and a script runs it in place of the command it names.
+//     function, and a script runs it in place of the command it names. The same
+//     goes for `export -f NAME` and `declare -fx NAME`, and, once the command text
+//     turns allexport on anywhere, for a line that defines any function and runs
+//     bats or a machine script.
+//   - An `env -S` string holding a backslash or `${`: env decodes its own escapes
+//     (`\_` separates words) and variables, so the words here are not the ones it runs.
 //   - A `${NAME:=value}` or `${NAME=value}` expansion of a name whose plain
 //     assignment is refused (`: ${BASH_ENV:=/tmp/x}`): it assigns NAME with no
 //     NAME=value word.
@@ -666,6 +671,15 @@ function blockLoaderEnv(what) {
     return block(
         `Blocked: \`${what}\` sets LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH, BASH_ENV, SHELLOPTS or PS4, which can make a command run ` +
             'code from another file before it starts, pre-approved commands included. Run the command without it.'
+    );
+}
+
+// bash imports every exported function when it starts, so a bash script such as
+// bats runs one named `echo` in place of the command.
+function blockFunctionExport(what) {
+    return block(
+        `Blocked: \`${what}\` exports a shell function that bash imports, so a script such as bats runs it ` +
+            'in place of the command it names. Run the command without exporting a function.'
     );
 }
 
@@ -2179,7 +2193,8 @@ function checkSegment(words, state) {
             for (let k = 1; k < w.length; k++) {
                 const a = w[k];
                 if (isAssignment(a)) continue;
-                // `BASH_FUNC_echo%%=() {...}` is no shell name, so only env can set it.
+                // `BASH_FUNC_echo%%=() {...}` is no shell name, so only env takes it as an
+                // assignment. `export -f echo` exports the same function and is refused below.
                 if (a.startsWith('BASH_FUNC_')) {
                     return block(
                         `Blocked: \`env ${a}\` defines a shell function that bash imports, so a script such as bats runs it ` +
@@ -2234,6 +2249,14 @@ function checkSegment(words, state) {
                 } else if (a.startsWith('--split-string=')) script = a.slice(15);
                 else if (/^-S./.test(a)) script = a.slice(2);
                 if (script === null) continue;
+                // env decodes escapes of its own (`\_` separates words, so `cat\_.env` runs
+                // `cat .env`) and `${NAME}`, which tokenize() does not.
+                if (/\\|\$\{/.test(script)) {
+                    return block(
+                        `Blocked: \`env -S ${script}\` holds a backslash or \`\${\`, which env decodes by rules of its own, so this hook ` +
+                            'cannot know which words it runs. Write the command out without -S.'
+                    );
+                }
                 const alone = checkCommand(script, state);
                 if (alone) return alone;
                 const head = tokenize(script).flat();
@@ -2309,6 +2332,9 @@ function checkSegment(words, state) {
     if (['export', 'declare', 'typeset', 'local', 'readonly'].includes(cmd)) {
         const unexports = args.some((a) => (cmd === 'export' && /^-[a-zA-Z]*n/.test(a)) || /^\+[a-zA-Z]*x/.test(a));
         const exports = cmd === 'export' || args.some((a) => /^-[a-zA-Z]*x/.test(a));
+        // `echo() { /tmp/x; }; export -f echo; bats tests/unit`: bats is a bash script, so it runs that echo.
+        // Refused wherever it stands, as an assignment to BASH_ENV is. `declare -f` alone only prints.
+        if (exports && args.some((a) => /^-[a-zA-Z]*f/.test(a))) return blockFunctionExport([cmd, ...args].join(' '));
         for (const a of args) {
             if (a.startsWith('-') || a.startsWith('+')) continue;
             const eq = a.indexOf('=');
@@ -2459,6 +2485,12 @@ function checkSegment(words, state) {
     if (cmd !== 'git' && (PREAPPROVED_WRITERS.has(cmd) || machineScript(w[0]))) {
         const written = (words.outs ?? []).find(writesFile);
         if (written !== undefined) return blockFileRedirect(cmd, written);
+    }
+
+    // Allexport exports every function defined under it, as `export -f` does. The functions and allexport
+    // are both read from the whole text, whatever the order, so this can only refuse more.
+    if (state.allexport && state.functions.size && (cmd === 'bats' || machineScript(w[0]))) {
+        return blockFunctionExport(`set -a\` with a function defined before \`${w[0]}`);
     }
 
     // The repository's machine scripts, run directly.

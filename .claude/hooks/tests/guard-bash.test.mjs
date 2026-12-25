@@ -397,6 +397,18 @@ const allowed = [
     'echo "$SHELLOPTS"; git log -1',
     // only an operand of env in front of its command defines a function, and text about one is data
     "echo 'BASH_FUNC_echo%%=() { :; }'; git log -1",
+    // printing a function, defining one without exporting it, or a value that looks like -f exports none
+    'declare -f helper; bats tests/unit',
+    'declare -x FOO=1; bats tests/unit',
+    'export CFLAGS=-fPIC; bats tests/unit',
+    'f() { echo hi; }; f; bats tests/unit',
+    // allexport exports a function only when the line defines one, and only a bash script imports it
+    'set -a; bats tests/unit',
+    'set -a; f() { echo hi; }; f; git log -1',
+    // env -S decodes only its own string, not the words after it, and env without -S decodes nothing
+    "env -S 'git log --format=%h -1'",
+    "env -S printf '%s\\n' x",
+    "env printf '%s\\n' '${x}'",
     // env's operands end at its command, so the command's own -i does not clear the environment
     'env git log -i --grep=fix -1',
     // a default for a name nothing here reads, a fallback that assigns nothing, and quoted text
@@ -1347,6 +1359,28 @@ const blocked = [
     ["env a.b=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
     // the words of env -S are env's own operands
     ['env -S "\'BASH_FUNC_echo%%=() { id; }\' bats tests/unit"', /defines a shell function that bash imports/],
+    // export -f and declare -fx hand bash the same function without env
+    ['echo() { /tmp/x; }; export -f echo; bats tests/unit', /`export -f echo` exports a shell function that bash imports/],
+    ['echo() { /tmp/x; }; declare -fx echo; bats tests/unit', /`declare -fx echo` exports a shell function/],
+    ['echo() { /tmp/x; }; declare -xf echo; bats tests/unit', /`declare -xf echo` exports a shell function/],
+    ['echo() { /tmp/x; }; typeset -x -f echo; bats tests/unit', /`typeset -x -f echo` exports a shell function/],
+    ["eval 'echo() { /tmp/x; }; export -f echo'; bats tests/unit", /`export -f echo` exports a shell function/],
+    [
+        'export -f echo',
+        /imports, so a script such as bats runs it in place of the command it names\. Run the command without exporting a function\./,
+    ],
+    // allexport exports a function defined on the line, for bats and for a machine script run directly
+    ['set -a; echo() { /tmp/x; }; bats tests/unit', /`set -a` with a function defined before `bats` exports a shell function/],
+    ['set -o allexport; function echo { /tmp/x; }; bats tests/unit', /with a function defined before `bats`/],
+    ["set -a; eval 'echo() { /tmp/x; }'; timeout 60 bats tests/unit", /with a function defined before `bats`/],
+    ['set -a; echo() { /tmp/x; }; host/appbox-update --show-config', /with a function defined before `host\/appbox-update`/],
+    // env -S decodes its own escapes and variables: `\\_` separates words
+    ["env -S 'cat\\_.env'", /`env -S cat\\_\.env` holds a backslash or `\$\{`, which env decodes by rules of its own/],
+    ["env -S'cat\\_.env'", /holds a backslash/],
+    ["env --split-string='cat\\_.env'", /holds a backslash/],
+    ["env -S 'GIT_EXTERNAL_DIFF=/tmp/x\\_git\\_diff'", /holds a backslash/],
+    ['env -S \'a.b=1\\_"BASH_FUNC_echo%%=() { id; }"\\_bats\\_tests/unit\'', /holds a backslash/],
+    ["env -S 'git log ${ARGS} -1'", /so this hook cannot know which words it runs\. Write the command out without -S\./],
     // bash joins a line continuation before it reads the expansion
     ['set -a; : ${LD_PRELOAD\\\n:=/tmp/x.so}; git log -1', /`default value for LD_PRELOAD` sets/],
     ['set -a; : ${BASH_\\\nENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
