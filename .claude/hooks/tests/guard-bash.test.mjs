@@ -401,6 +401,8 @@ const allowed = [
     ': "${NOTES_DIR:=docs}"; git log -1',
     'echo "${BASH_ENV:-unset}"; git log -1',
     "echo '${BASH_ENV:=/tmp/x}'; git log -1",
+    // the quoted text stays data when a later expansion on the line is read
+    'echo \'${BASH_ENV:=/tmp/x}\' "${NOTES_DIR}"; git log -1',
     // allexport alone, or off, exports nothing a later git reads
     'set -e; git log -1',
     'set -euo pipefail; git log -1',
@@ -1333,9 +1335,15 @@ const blocked = [
     ["export PS4='$(/tmp/x)'; bats tests/unit", /`export PS4=\$\(\/tmp\/x\)` sets/],
     // bash imports the function an env operand defines
     ["env 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
-    ["env -u FOO A=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    [
+        "env -u FOO A=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit",
+        /defines a shell function that bash imports, so a script such as bats runs it in place of the command it names\. Run the command without it\./,
+    ],
     // a default-value expansion assigns the name, with or without the colon, also inside double quotes
     [': ${BASH_ENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    // each expansion is read where it stands, and a later harmless one keeps the refusal
+    [': ${NOTES_DIR:=docs} ${BASH_ENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    [': ${BASH_ENV:=/tmp/x} ${NOTES_DIR:=docs}; bats tests/unit', /`default value for BASH_ENV` sets/],
     [': "${LD_PRELOAD=/tmp/x.so}"; git log -1', /`default value for LD_PRELOAD` sets/],
     ['set -a; : ${LD_PRELOAD:=/tmp/x.so}; git log -1', /`default value for LD_PRELOAD` sets/],
     [': ${BATS_FORMATTER:=/tmp/x}; bats tests/unit', /`default value for BATS_FORMATTER` sets/],
@@ -1632,6 +1640,27 @@ test('the scans that can each run to the end of the line stop at the time budget
     } finally {
         startBudget(60 * 60 * 1000);
     }
+});
+
+test('only a `${` that the shell expands costs a try at a default-value assignment', () => {
+    // spend() reads the clock once per call while a budget runs, so clock reads count the calls.
+    const realNow = Date.now;
+    const clockReads = (command) => {
+        let reads = 0;
+        Date.now = () => {
+            reads++;
+            return realNow();
+        };
+        try {
+            assert.equal(checkCommand(command), null, command);
+        } finally {
+            Date.now = realNow;
+        }
+        return reads;
+    };
+    startBudget(60 * 60 * 1000);
+    // One `${`, plus a `$` and a `{` that open no expansion. The single-quoted line is the same words as data.
+    assert.equal(clockReads('echo "${a}" "$b" "x{y}"') - clockReads("echo '${a}' '$b' 'x{y}'"), 1);
 });
 
 test('a refused arithmetic assignment names the command and the variable', () => {
