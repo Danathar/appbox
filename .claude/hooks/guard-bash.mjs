@@ -152,6 +152,13 @@
 //   - An assignment to LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH or BASH_ENV, wherever
 //     it stands (`LD_PRELOAD=/tmp/x.so git log -1`, `export BASH_ENV=/tmp/x`): the
 //     dynamic linker, or bash, loads the file it names before the command starts.
+//     So is one to SHELLOPTS or PS4 (`env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' bats
+//     tests/unit`): bash traces the script and runs the substitution in PS4. An
+//     env operand `BASH_FUNC_name%%=() {...}` is refused too: bash imports the
+//     function, and a script runs it in place of the command it names.
+//   - A `${NAME:=value}` or `${NAME=value}` expansion of a name whose plain
+//     assignment is refused (`: ${BASH_ENV:=/tmp/x}`): it assigns NAME with no
+//     NAME=value word.
 //   - A plain assignment to a variable git or node reads as a risk once the command
 //     text turns allexport on anywhere (`set -a; GIT_EXTERNAL_DIFF=/tmp/x; git diff`,
 //     `set -o allexport`, `set -ea`, `bash -a -c ...`): bash exports it as `export`
@@ -643,19 +650,21 @@ function blockBatsEnv(what) {
 // The dynamic linker loads the libraries LD_PRELOAD and LD_AUDIT name, and the
 // ones it finds first under LD_LIBRARY_PATH, into a program before it starts, and
 // bash runs the file BASH_ENV names before the first line of a script such as
-// bats. So `LD_PRELOAD=/tmp/x.so git log -1` runs code from outside the checkout
-// through a pre-approved command. The shell keeps a set variable for later calls,
-// so an assignment is refused wherever it stands, whatever its value.
-const LOADER_ENV = new Set(['LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'BASH_ENV']);
+// bats. SHELLOPTS=xtrace makes bash trace such a script, and bash runs the
+// substitution in PS4 before each line it traces. So `LD_PRELOAD=/tmp/x.so git
+// log -1` runs code from outside the checkout through a pre-approved command.
+// The shell keeps a set variable for later calls, so an assignment is refused
+// wherever it stands, whatever its value.
+const LOADER_ENV = new Set(['LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'BASH_ENV', 'SHELLOPTS', 'PS4']);
 
-/** Whether a variable name (`n`, `n+`, `n[0]`) assigns a variable that loads code into a command before it starts. */
+/** Whether a variable name (`n`, `n+`, `n[0]`) assigns a variable that makes a command load or run other code. */
 function assignsLoaderEnv(name) {
     return LOADER_ENV.has(variableName(name));
 }
 
 function blockLoaderEnv(what) {
     return block(
-        `Blocked: \`${what}\` sets LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH or BASH_ENV, which make a command load ` +
+        `Blocked: \`${what}\` sets LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH, BASH_ENV, SHELLOPTS or PS4, which can make a command run ` +
             'code from another file before it starts, pre-approved commands included. Run the command without it.'
     );
 }
@@ -1093,6 +1102,25 @@ function defaultedInteger(command, integers) {
         if (text[j] === '=' && (m[1] || integers.has(m[2]))) return m[2];
     }
     return undefined;
+}
+
+/**
+ * The refusal for a `${name=word}` or `${name:=word}` that assigns a name whose plain assignment is
+ * refused, or null. Single-quoted text is data and is skipped.
+ */
+function defaultedNameRefusal(command) {
+    const assigning = new RegExp(DEFAULT_ASSIGN.source, 'y');
+    let refusal = null;
+    walkExpanded(command, (text, i) => {
+        if (refusal || text[i] !== '$' || text[i + 1] !== '{') return undefined;
+        // each try can scan to the end of the text for a closing `]`
+        spend();
+        assigning.lastIndex = i;
+        const m = assigning.exec(text);
+        if (m) refusal = assignedNameRefusal('default value for', m[1]);
+        return undefined;
+    });
+    return refusal;
 }
 
 function blockIntegerInput(what) {
@@ -2146,6 +2174,13 @@ function checkSegment(words, state) {
             for (let k = 1; k < w.length; k++) {
                 const a = w[k];
                 if (isAssignment(a)) continue;
+                // `BASH_FUNC_echo%%=() {...}` is no shell name, so only env can set it.
+                if (a.startsWith('BASH_FUNC_')) {
+                    return block(
+                        `Blocked: \`env ${a}\` defines a shell function that bash imports, so a script such as bats runs it ` +
+                            'in place of the command it names. Run the command without it.'
+                    );
+                }
                 if (!a.startsWith('-')) break;
                 // `env -u GIT_CONFIG_COUNT git ...` removes the GIT_CONFIG_*
                 // settings env (.claude/settings.json) for the command it runs.
@@ -2588,6 +2623,8 @@ export function checkCommand(command, outer = {}) {
     state.namerefs = namerefNames(segments, outer.namerefs);
     const assigned = assignedArithmeticRefusal(command, segments, state.integers);
     if (assigned) return assigned;
+    const defaulted = defaultedNameRefusal(command);
+    if (defaulted) return defaulted;
     for (const sub of subs) {
         const r = checkCommand(sub, state);
         if (r) return r;

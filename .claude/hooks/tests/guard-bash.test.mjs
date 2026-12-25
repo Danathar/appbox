@@ -393,6 +393,14 @@ const allowed = [
     'LD_PRELOADX=/tmp/x.so; git log -1',
     'echo "$LD_LIBRARY_PATH"; git log -1',
     'unset LD_PRELOAD; git log -1',
+    'MY_PS4=x; git log -1',
+    'echo "$SHELLOPTS"; git log -1',
+    // only an operand of env in front of its command defines a function, and text about one is data
+    "echo 'BASH_FUNC_echo%%=() { :; }'; git log -1",
+    // a default for a name nothing here reads, a fallback that assigns nothing, and quoted text
+    ': "${NOTES_DIR:=docs}"; git log -1',
+    'echo "${BASH_ENV:-unset}"; git log -1',
+    "echo '${BASH_ENV:=/tmp/x}'; git log -1",
     // allexport alone, or off, exports nothing a later git reads
     'set -e; git log -1',
     'set -euo pipefail; git log -1',
@@ -1318,6 +1326,22 @@ const blocked = [
     ['read BASH_ENV <<<"/tmp/x"', /`read BASH_ENV` sets/],
     ['declare -n r=BASH_ENV; r=/tmp/x; bats tests/unit', /`declare -n r=BASH_ENV` sets/],
     ['LD_PRELOAD=/tmp/x.so git log -1', /code from another file before it starts, pre-approved commands included\. Run the command without it\./],
+    // SHELLOPTS turns on tracing in a script bash runs, and bash runs the substitution in PS4
+    ["env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' bats tests/unit", /`SHELLOPTS=xtrace bats` sets/],
+    ['env SHELLOPTS=xtrace bats tests/unit', /`SHELLOPTS=xtrace bats` sets/],
+    ["PS4='$(/tmp/x)' bats tests/unit", /`PS4=\$\(\/tmp\/x\) bats` sets/],
+    ["export PS4='$(/tmp/x)'; bats tests/unit", /`export PS4=\$\(\/tmp\/x\)` sets/],
+    // bash imports the function an env operand defines
+    ["env 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    ["env -u FOO A=1 'BASH_FUNC_echo%%=() { /tmp/x; }' bats tests/unit", /defines a shell function that bash imports/],
+    // a default-value expansion assigns the name, with or without the colon, also inside double quotes
+    [': ${BASH_ENV:=/tmp/x}; bats tests/unit', /`default value for BASH_ENV` sets/],
+    [': "${LD_PRELOAD=/tmp/x.so}"; git log -1', /`default value for LD_PRELOAD` sets/],
+    ['set -a; : ${LD_PRELOAD:=/tmp/x.so}; git log -1', /`default value for LD_PRELOAD` sets/],
+    [': ${BATS_FORMATTER:=/tmp/x}; bats tests/unit', /`default value for BATS_FORMATTER` sets/],
+    [': ${SHELLCHECK_OPTS:=-a}; shellcheck x.sh', /`default value for SHELLCHECK_OPTS` sets/],
+    [': ${XDG_CONFIG_HOME:=planted}; git log -p', /HOME, XDG_CONFIG_HOME or PATH/],
+    [': ${GIT_CONFIG_COUNT:=0}; git log -p', /GIT_CONFIG_\*/],
     // allexport turns a plain assignment into an export, so a later git or bats reads it
     ['set -a; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
     ['set -o allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
