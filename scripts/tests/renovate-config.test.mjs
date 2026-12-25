@@ -5,7 +5,7 @@
 // so this file replays the rules the same way for a few sample updates.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const config = JSON.parse(readFileSync(fileURLToPath(new URL('../../renovate.json', import.meta.url)), 'utf8'));
@@ -64,3 +64,38 @@ test('a rule that turns automerge off clears labels and comes after the labellin
         assert.ok(rules.indexOf(rule) > labellingAt, 'an automerge:false rule must come after the labelling rule');
     }
 });
+
+// Tool versions typed into workflows are invisible to Renovate's own managers,
+// so each needs a custom manager that also moves the checksum. Versions are not
+// repeated here: an update must not have to edit this test.
+const workflowDir = new URL('../../.github/workflows/', import.meta.url);
+const workflows = readdirSync(workflowDir).map((name) => ({
+    path: `.github/workflows/${name}`,
+    text: readFileSync(new URL(name, workflowDir), 'utf8'),
+}));
+
+for (const [tool, depName] of [['shellcheck', 'koalaman/shellcheck'], ['actionlint', 'rhysd/actionlint']]) {
+    test(`every ${tool} pin and download in the workflows is tracked, with its checksum`, () => {
+        const manager = (config.customManagers ?? []).find((m) => m.depNameTemplate === depName);
+        assert.ok(manager, `a customManager must track ${depName}`);
+        assert.equal(manager.datasourceTemplate, 'github-release-attachments');
+        // Renovate writes a file pattern that is a regex as "/.../".
+        const filePatterns = manager.managerFilePatterns.map((p) => new RegExp(p.slice(1, -1)));
+        const prefix = tool.toUpperCase();
+        let pins = 0;
+        for (const { path, text } of workflows) {
+            // A download with the version typed into the URL would be missed.
+            for (const [url] of text.matchAll(new RegExp(`${depName}/releases/download/[^\\s"]+`, 'g'))) {
+                assert.ok(url.startsWith(`${depName}/releases/download/\${${prefix}_VERSION}/`), `${path}: ${url}`);
+                assert.match(text, new RegExp(`${prefix}_VERSION: `), `${path} downloads ${tool} without its pin`);
+            }
+            const found = text.match(new RegExp(`${prefix}_VERSION: `, 'g'))?.length ?? 0;
+            if (!found) continue;
+            assert.ok(filePatterns.some((p) => p.test(path)), `${path} is outside managerFilePatterns`);
+            const matched = manager.matchStrings.flatMap((s) => [...text.matchAll(new RegExp(s, 'g'))]);
+            assert.equal(matched.length, found, `unmatched ${tool} pin in ${path}`);
+            pins += found;
+        }
+        assert.ok(pins > 0, `expected at least one ${tool} pin`);
+    });
+}
