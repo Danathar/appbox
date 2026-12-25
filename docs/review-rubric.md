@@ -6,8 +6,8 @@ before they open one. Where this page and `AGENTS.md` disagree, `AGENTS.md`
 wins.
 
 **The reviewer agent is the only reader before a merge.** appbox has no
-human merge gate: a pull request merges once the required check `test`
-passes, Tier 2 included ([risk tiers](risk-tiers.md)). A finding that is not
+human merge gate: a pull request merges once the required checks
+`test`, `Coverage gate` and `policy-check` pass, Tier 2 included ([risk tiers](risk-tiers.md)). A finding that is not
 raised here, or caught by a test or a policy, reaches every enrolled machine
 on its next timer run. Review accordingly: when a Tier 2 change is unclear,
 say so in the review and add `hold` (with the reason) rather than letting

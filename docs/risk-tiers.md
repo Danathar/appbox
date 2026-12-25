@@ -4,8 +4,8 @@ How to classify a change to appbox, and what each tier requires before it
 merges. Reviewers (human or agent) and authors both use it.
 
 **There is no human merge gate in this repository.** appbox runs on a fully
-autonomous hive. An agent pull request merges once the required check `test`
-passes, on every tier, Tier 2 included. Nobody reads a Tier 2 change before
+autonomous hive. An agent pull request merges once the required checks
+`test`, `Coverage gate` and `policy-check` pass, on every tier, Tier 2 included. Nobody reads a Tier 2 change before
 it reaches the machines. A tier sets how hard the reviewer agent looks and
 what the pull request must say, not who merges it. So the real gate is
 mechanical: the policies in [`policies/`](../policies/README.md), the tests,
@@ -56,7 +56,7 @@ A path no row lists is Tier 1.
 
 Scrutiny values:
 
-- `standard`: the `test` check passes. The reviewer agent checks the text is
+- `standard`: the required checks pass. The reviewer agent checks the text is
   true about appbox as it is.
 - `elevated`: as above, plus the reviewer agent reads the whole diff against
   [the review rubric](review-rubric.md), and the pull request says which

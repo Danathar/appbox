@@ -33,6 +33,7 @@ missing (`bats` often is), say so and rely on CI. Never stand in for a missing
 test by running `host/appbox-update` for real; the guard hook refuses it
 anyway, and `--show-config` is the only run that is safe.
 
-CI's aggregate job `test` in `.github/workflows/ci.yml` is the required check;
-a PR merges once it is green, so a check you skip locally still has to pass
+Three checks are required: CI's aggregate job `test` in
+`.github/workflows/ci.yml`, `Coverage gate` and `policy-check`. A PR merges
+once all three are green, so a check you skip locally still has to pass
 there.

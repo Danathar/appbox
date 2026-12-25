@@ -1,0 +1,488 @@
+# Docs section map: every heading of every tracked documentation page, and
+# whether a test reads it (Danathar/atomic-image-builder#805, #304).
+#
+# A page lists here as [path]. Under it, every heading of that page, written as
+# the page writes it, followed by one indented line:
+#
+#   joined: <test>   a test CI runs that reads what this section states
+#   prose: <reason>  no test reads it
+#
+# `prose: unchecked:` marks a section that states facts about the automation (a
+# workflow, the settings file, the command guard, the ruleset, a script) that
+# no test reads; turning it into `joined:` is the fix. `prose: narrative:` marks
+# a section that states no such fact.
+#
+# scripts/tests/docs-section-map.test.mjs fails when a heading has no row, a row
+# has no heading, or a joined: test does not exist or never opens the page.
+# Tracked pages: every tracked .md file except dated records (YYYY-MM-DD*) and
+# correction-memory entries. A new page is added here in the change that adds it.
+
+[.claude/memory/README.md]
+# Correction memory
+  prose: unchecked: no test reads what this section states
+## What goes here
+  prose: narrative: states no fact about the automation
+## Format
+  prose: narrative: states no fact about the automation
+## When to add and retire
+  prose: narrative: states no fact about the automation
+## Index
+  prose: narrative: states no fact about the automation
+
+[.claude/session-summary.md]
+# Session summary
+  prose: unchecked: no test reads what this section states
+## How to use it
+  prose: unchecked: no test reads what this section states
+## Current state (as of 2026-11-07)
+  prose: unchecked: no test reads what this section states
+## Last session: 2026-11-07 - ACMM onboarding
+  prose: unchecked: no test reads what this section states
+## Open threads
+  prose: unchecked: no test reads what this section states
+## Next steps
+  prose: unchecked: no test reads what this section states
+
+[.claude/skills/add-an-app/SKILL.md]
+# add-an-app
+  prose: unchecked: no test reads what this section states
+## 1. Decide where the app comes from
+  prose: unchecked: no test reads what this section states
+## 2. First PR: the image
+  prose: unchecked: no test reads what this section states
+## 3. Find the real launcher
+  prose: unchecked: no test reads what this section states
+## 4. Second PR: export and guard
+  prose: unchecked: no test reads what this section states
+
+[.claude/skills/run-checks/SKILL.md]
+# run-checks
+  joined: scripts/tests/docs-claims.test.mjs
+
+[.claude/skills/test-update-script-safely/SKILL.md]
+# test-update-script-safely
+  prose: unchecked: no test reads what this section states
+## What you do
+  prose: unchecked: no test reads what this section states
+## What the owner does on a real machine
+  prose: unchecked: no test reads what this section states
+
+[.github/copilot-instructions.md]
+# Copilot instructions
+  prose: unchecked: no test reads what this section states
+
+[.github/prompts/README.md]
+# Prompt catalog
+  prose: unchecked: no test reads what this section states
+
+[.github/prompts/review-pr.prompt.md]
+
+[.github/prompts/triage-failed-build.prompt.md]
+
+[.github/prompts/ubuntu-release-upgrade.prompt.md]
+
+[.github/pull_request_template.md]
+## Summary
+  prose: unchecked: no test reads what this section states
+## Risk tier and paths
+  prose: unchecked: no test reads what this section states
+## Machine impact
+  prose: unchecked: no test reads what this section states
+## Checks run
+  prose: unchecked: no test reads what this section states
+## Safety
+  prose: unchecked: no test reads what this section states
+## Not verified
+  prose: unchecked: no test reads what this section states
+## AI assistance
+  prose: unchecked: no test reads what this section states
+
+[AGENTS.md]
+# AGENTS.md
+  prose: unchecked: no test reads what this section states
+## What appbox is
+  prose: narrative: states no fact about the automation
+## Where things live
+  prose: unchecked: no test reads what this section states
+## Hard rules
+  prose: unchecked: no test reads what this section states
+## Risk tiers
+  prose: unchecked: no test reads what this section states
+## Running the checks
+  joined: scripts/tests/docs-claims.test.mjs
+## Commits and pull requests
+  prose: unchecked: no test reads what this section states
+## The Bash guard
+  prose: unchecked: no test reads what this section states
+## Session continuity
+  prose: unchecked: no test reads what this section states
+## Agent tooling in this repo
+  prose: unchecked: no test reads what this section states
+## Owner's standing decisions
+  prose: unchecked: no test reads what this section states
+
+[CLAUDE.md]
+# appbox
+  prose: unchecked: no test reads what this section states
+
+[CONTRIBUTING.md]
+# Contributing
+  prose: unchecked: no test reads what this section states
+## What a merge deploys
+  prose: unchecked: no test reads what this section states
+## Ground rules
+  prose: unchecked: no test reads what this section states
+## Running the checks locally
+  prose: unchecked: no test reads what this section states
+## Risk tiers and how changes merge
+  prose: unchecked: no test reads what this section states
+## Commits and pull requests
+  prose: unchecked: no test reads what this section states
+## Reporting bugs and requesting features
+  prose: narrative: states no fact about the automation
+
+[README.md]
+# appbox
+  prose: unchecked: no test reads what this section states
+## Layout
+  prose: unchecked: no test reads what this section states
+## What is baked in vs installed at box start
+  prose: unchecked: no test reads what this section states
+## Using it on a machine
+  prose: unchecked: no test reads what this section states
+### Automatic recreate
+  prose: unchecked: no test reads what this section states
+## How updates reach you
+  prose: unchecked: no test reads what this section states
+## Managing machines centrally
+  prose: unchecked: no test reads what this section states
+## Adding an app
+  prose: unchecked: no test reads what this section states
+## Ubuntu release upgrades (EOL)
+  prose: unchecked: no test reads what this section states
+## Verifying the image
+  prose: unchecked: no test reads what this section states
+## Feedback and contributing
+  prose: narrative: states no fact about the automation
+## Maintained with Hive (ACMM L6)
+  prose: unchecked: no test reads what this section states
+## About this project
+  prose: narrative: states no fact about the automation
+## License
+  prose: narrative: states no fact about the automation
+
+[docs/TODO.md]
+# To do
+  prose: unchecked: no test reads what this section states
+## Security
+  prose: unchecked: no test reads what this section states
+## Maintenance
+  prose: unchecked: no test reads what this section states
+## Reliability and testing
+  prose: unchecked: no test reads what this section states
+## Rollout
+  prose: unchecked: no test reads what this section states
+
+[docs/agent-boundaries.md]
+# Agent boundaries
+  prose: unchecked: no test reads what this section states
+## No human-merge gate
+  joined: scripts/tests/docs-claims.test.mjs
+## By tier
+  prose: unchecked: no test reads what this section states
+## Who owns what
+  prose: unchecked: no test reads what this section states
+## Never, whatever the tier
+  prose: unchecked: no test reads what this section states
+
+[docs/agent-tasks/README.md]
+# Agent task ledgers
+  prose: unchecked: no test reads what this section states
+## What a ledger is
+  prose: unchecked: no test reads what this section states
+## Following one change end to end
+  joined: scripts/tests/docs-claims.test.mjs
+## Ledgers
+  prose: narrative: states no fact about the automation
+
+[docs/ai-ops-runbook.md]
+# AI operations runbook
+  joined: scripts/tests/docs-claims.test.mjs
+## The `hold` label
+  prose: unchecked: no test reads what this section states
+## Pause and resume the repository in the hive
+  prose: unchecked: no test reads what this section states
+## Workflows
+  joined: scripts/tests/docs-claims.test.mjs
+## A red `main`
+  prose: unchecked: no test reads what this section states
+## The image build failed
+  prose: unchecked: no test reads what this section states
+## Undoing a bad change
+  prose: unchecked: no test reads what this section states
+## A machine stopped updating
+  prose: unchecked: no test reads what this section states
+## A leaked secret
+  prose: unchecked: no test reads what this section states
+## A runaway agent
+  prose: unchecked: no test reads what this section states
+## A scheduled run did not fire
+  prose: unchecked: no test reads what this section states
+
+[docs/branch-protection.md]
+# Branch protection and serialized merging
+  prose: unchecked: no test reads what this section states
+## Status
+  prose: unchecked: no test reads what this section states
+## Why
+  prose: unchecked: no test reads what this section states
+## The ruleset
+  prose: unchecked: no test reads what this section states
+## Merge queue
+  prose: unchecked: no test reads what this section states
+## Applying or changing the ruleset
+  prose: unchecked: no test reads what this section states
+### Renaming a required check
+  prose: unchecked: no test reads what this section states
+## When there is a second reviewer
+  prose: narrative: states no fact about the automation
+
+[docs/install.md]
+# Installing appbox on a machine
+  prose: unchecked: no test reads what this section states
+## Ground rules
+  prose: unchecked: no test reads what this section states
+## 1. Inventory (read only)
+  prose: unchecked: no test reads what this section states
+## 2. Plan the apps
+  prose: unchecked: no test reads what this section states
+## 3. Repo changes (if any)
+  prose: unchecked: no test reads what this section states
+## 4. Clone and create the box
+  prose: unchecked: no test reads what this section states
+## 5. Migrate app data
+  prose: unchecked: no test reads what this section states
+## 6. Test with the owner
+  prose: unchecked: no test reads what this section states
+## 7. Enroll in automatic updates
+  prose: unchecked: no test reads what this section states
+### Laptops and always-on machines
+  prose: unchecked: no test reads what this section states
+## 8. Record the machine
+  prose: unchecked: no test reads what this section states
+## Report
+  prose: unchecked: no test reads what this section states
+
+[docs/metrics.md]
+# PR metrics
+  prose: unchecked: no test reads what this section states
+## What is computed
+  prose: unchecked: no test reads what this section states
+### Author classes
+  prose: unchecked: no test reads what this section states
+### How a follow-up fix is recognized
+  prose: unchecked: no test reads what this section states
+## Run it locally
+  prose: unchecked: no test reads what this section states
+## Weekly run
+  prose: unchecked: no test reads what this section states
+## How to read the numbers
+  prose: unchecked: no test reads what this section states
+## Not measured
+  prose: unchecked: no test reads what this section states
+
+[docs/metrics/README.md]
+# Published metrics
+  prose: unchecked: no test reads what this section states
+## Snapshot format
+  prose: unchecked: no test reads what this section states
+## Adding a snapshot
+  prose: unchecked: no test reads what this section states
+
+[docs/multi-agent.md]
+# How several agents share this repository
+  prose: unchecked: no test reads what this section states
+## Rule 1: `main` is live
+  joined: scripts/tests/docs-claims.test.mjs
+## There is no dispatcher in this repository
+  prose: unchecked: no test reads what this section states
+## Who works here
+  prose: unchecked: no test reads what this section states
+## How work reaches an agent
+  prose: unchecked: no test reads what this section states
+## What keeps agents from colliding
+  prose: unchecked: no test reads what this section states
+## What decides that a change lands
+  joined: scripts/tests/docs-claims.test.mjs
+## If you are an agent
+  prose: unchecked: no test reads what this section states
+
+[docs/new-machine-prompt.md]
+# Prompt: install appbox on a new machine
+  prose: unchecked: no test reads what this section states
+
+[docs/quality.md]
+# Quality dashboard
+  joined: scripts/tests/docs-claims.test.mjs
+## Signals
+  joined: scripts/tests/docs-claims.test.mjs
+## How to read them
+  prose: unchecked: no test reads what this section states
+## Mutation check on changed lines
+  prose: unchecked: no test reads what this section states
+## Known weak spots
+  prose: unchecked: no test reads what this section states
+
+[docs/reflections/README.md]
+# Reflections
+  prose: unchecked: no test reads what this section states
+## Where things go
+  prose: narrative: states no fact about the automation
+## When to write one
+  prose: narrative: states no fact about the automation
+## Format
+  prose: narrative: states no fact about the automation
+## Index
+  prose: narrative: states no fact about the automation
+
+[docs/review-rubric.md]
+# PR review rubric
+  joined: scripts/tests/docs-claims.test.mjs
+## Severity levels
+  prose: narrative: states no fact about the automation
+## 1. Scope and tier
+  prose: unchecked: no test reads what this section states
+## 2. The image (Tier 2)
+  prose: unchecked: no test reads what this section states
+## 3. The update script and units (Tier 2)
+  prose: unchecked: no test reads what this section states
+## 4. Shell safety under `set -euo pipefail`
+  prose: unchecked: no test reads what this section states
+## 5. Tests, CI and policies
+  prose: unchecked: no test reads what this section states
+## 6. Docs and housekeeping
+  prose: unchecked: no test reads what this section states
+## Reviewing agent pull requests
+  prose: unchecked: no test reads what this section states
+
+[docs/risk-tiers.md]
+# Change risk tiers
+  joined: scripts/tests/docs-claims.test.mjs
+## Why appbox needs tiers at all
+  prose: unchecked: no test reads what this section states
+## Tier table
+  joined: scripts/tests/check-policies.test.mjs
+## What a Tier 2 pull request must state
+  prose: unchecked: no test reads what this section states
+## How to apply it
+  prose: unchecked: no test reads what this section states
+## Why these paths
+  prose: unchecked: no test reads what this section states
+
+[docs/security/SECURITY-AI.md]
+# AI agent security policy
+  prose: unchecked: no test reads what this section states
+## Why appbox is a high-value target
+  joined: scripts/tests/docs-claims.test.mjs
+## 1. Threat model
+  prose: unchecked: no test reads what this section states
+### 1.1 The trust chain
+  prose: unchecked: no test reads what this section states
+### 1.2 What agents never run
+  prose: unchecked: no test reads what this section states
+### 1.3 Why the Bash guard may refuse a command
+  joined: scripts/tests/gate-refusal-docs.test.mjs
+## 2. Secrets
+  prose: unchecked: no test reads what this section states
+## 3. Untrusted text is data, not instructions
+  prose: unchecked: no test reads what this section states
+## 4. Repository target
+  prose: unchecked: no test reads what this section states
+## 5. Workflow tokens and CI
+  joined: scripts/tests/docs-claims.test.mjs
+## 6. What agents must never do
+  joined: scripts/tests/docs-claims.test.mjs
+## 7. Known gaps
+  prose: unchecked: no test reads what this section states
+## 8. When unsure
+  prose: unchecked: no test reads what this section states
+
+[docs/strategy.md]
+# Strategy
+  prose: unchecked: no test reads what this section states
+## Why it exists
+  prose: narrative: states no fact about the automation
+## Goals
+  prose: narrative: states no fact about the automation
+## What it will not do
+  prose: narrative: states no fact about the automation
+## Constraints
+  prose: unchecked: no test reads what this section states
+## Current priorities
+  prose: unchecked: no test reads what this section states
+## Keeping this page honest
+  prose: narrative: states no fact about the automation
+
+[docs/working-on-the-repo.md]
+# Working on the repo
+  prose: unchecked: no test reads what this section states
+## What a push does
+  prose: unchecked: no test reads what this section states
+## Before you push
+  prose: unchecked: no test reads what this section states
+## Testing changes to the update script safely
+  prose: unchecked: no test reads what this section states
+## Editing on an enrolled machine
+  prose: unchecked: no test reads what this section states
+## Never rewrite `main`
+  prose: unchecked: no test reads what this section states
+## Undoing a bad change
+  prose: unchecked: no test reads what this section states
+## Rules for the image
+  prose: unchecked: no test reads what this section states
+## Checking on a machine
+  prose: unchecked: no test reads what this section states
+## Things you don't need
+  prose: narrative: states no fact about the automation
+
+[hosts/aurora-think.md]
+# aurora-think (laptop)
+  prose: narrative: states no fact about the automation
+## Host
+  prose: narrative: states no fact about the automation
+## Before
+  prose: narrative: states no fact about the automation
+## What was done
+  prose: unchecked: no test reads what this section states
+## First week (2026-11-08 to 2026-11-15)
+  prose: unchecked: no test reads what this section states
+## Current configuration
+  prose: unchecked: no test reads what this section states
+### Cleanup
+  prose: unchecked: no test reads what this section states
+## Cowork
+  prose: narrative: states no fact about the automation
+## Lessons learned
+  prose: narrative: states no fact about the automation
+
+[policies/README.md]
+# Policies as code
+  prose: unchecked: no test reads what this section states
+## workflow-permissions.json
+  prose: unchecked: no test reads what this section states
+## check-policies-corpus.json
+  prose: unchecked: no test reads what this section states
+## image-safety.json
+  prose: unchecked: no test reads what this section states
+## repo-target.json
+  prose: unchecked: no test reads what this section states
+## no-secrets.json
+  prose: unchecked: no test reads what this section states
+## secret-argv.json
+  prose: unchecked: no test reads what this section states
+## Risk tiers
+  prose: unchecked: no test reads what this section states
+## The floor
+  prose: unchecked: no test reads what this section states
+## What the checker does not defend against
+  prose: unchecked: no test reads what this section states
