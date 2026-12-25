@@ -405,6 +405,12 @@ const allowed = [
     // allexport exports a function only when the line defines one, and only a bash script imports it
     'set -a; bats tests/unit',
     'set -a; f() { echo hi; }; f; git log -1',
+    // `export -n` removes an export, and a shell running another script or no function defined is unaffected
+    'export -nf echo; bats tests/unit',
+    'export -f -n echo; bats tests/unit',
+    'set -a; bash host/appbox-update --show-config',
+    'set -a; npx --yes bats@1.11.1 tests/unit',
+    'set -a; f() { :; }; bash -n host/appbox-update',
     // env -S decodes only its own string, not the words after it, and env without -S decodes nothing
     "env -S 'git log --format=%h -1'",
     "env -S printf '%s\\n' x",
@@ -1370,10 +1376,20 @@ const blocked = [
         /imports, so a script such as bats runs it in place of the command it names\. Run the command without exporting a function\./,
     ],
     // allexport exports a function defined on the line, for bats and for a machine script run directly
-    ['set -a; echo() { /tmp/x; }; bats tests/unit', /`set -a` with a function defined before `bats` exports a shell function/],
-    ['set -o allexport; function echo { /tmp/x; }; bats tests/unit', /with a function defined before `bats`/],
-    ["set -a; eval 'echo() { /tmp/x; }'; timeout 60 bats tests/unit", /with a function defined before `bats`/],
-    ['set -a; echo() { /tmp/x; }; host/appbox-update --show-config', /with a function defined before `host\/appbox-update`/],
+    ['set -a; echo() { /tmp/x; }; bats tests/unit', /`set -a` on a line that also defines a function and runs `bats` exports a shell function/],
+    ['set -o allexport; function echo { /tmp/x; }; bats tests/unit', /on a line that also defines a function and runs `bats`/],
+    ["set -a; eval 'echo() { /tmp/x; }'; timeout 60 bats tests/unit", /on a line that also defines a function and runs `bats`/],
+    ['set -a; echo() { /tmp/x; }; host/appbox-update --show-config', /on a line that also defines a function and runs `host\/appbox-update`/],
+    ['set -a; echo() { /tmp/x; }; bash host/appbox-update --show-config', /runs `host\/appbox-update`/],
+    ['set -a; echo() { /tmp/x; }; bash /usr/bin/bats tests/unit', /runs `\/usr\/bin\/bats`/],
+    ['set -a; echo() { /tmp/x; }; timeout 60 sh -e host/appbox-update --show-config', /runs `host\/appbox-update`/],
+    ['set -a; echo() { /tmp/x; }; npx --yes bats@1.11.1 tests/unit', /runs `bats@1\.11\.1`/],
+    ['set -a; echo() { /tmp/x; }; npm exec bats@1.11.1 tests/unit', /runs `bats@1\.11\.1`/],
+    // a script refused on its own keeps its own reason
+    ['set -a; f() { :; }; host/install', /The owner runs it when enrolling a machine/],
+    ['set -a; f() { :; }; bash host/install', /The owner runs it when enrolling a machine/],
+    // a `-n` after the name is read as a name, so the function is still exported
+    ['export -f echo -n', /exports a shell function/],
     // env -S decodes its own escapes and variables: `\\_` separates words
     ["env -S 'cat\\_.env'", /`env -S cat\\_\.env` holds a backslash or `\$\{`, which env decodes by rules of its own/],
     ["env -S'cat\\_.env'", /holds a backslash/],

@@ -194,8 +194,10 @@ features is blocked.
   `PS4` before each line. An `env` operand such as `BASH_FUNC_echo%%=() {...}`
   is refused because bash imports it as a function that replaces the command
   it names. `export -f NAME` and `declare -fx NAME` export the same kind of
-  function and are refused too. So is running `bats` or a machine script in a
-  command that turns allexport on and defines a function.
+  function and are refused too (`export -nf`, which removes one, is not). So is
+  running `bats` or a machine script, directly, through a shell such as
+  `bash SCRIPT`, or as `npx bats@VERSION`, in a command that turns allexport on
+  and defines a function.
 - **`env -S` escapes:** `env` decodes escapes and `${NAME}` in its `-S` string
   by its own rules (`\_` separates words, so `env -S 'cat\_.env'` runs
   `cat .env`). A string holding a backslash or `${` is refused.
