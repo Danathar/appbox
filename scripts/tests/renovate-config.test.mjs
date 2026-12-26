@@ -105,3 +105,24 @@ for (const [tool, depName] of [['shellcheck', 'koalaman/shellcheck'], ['actionli
         assert.ok(pins > 0, `expected at least one ${tool} pin`);
     });
 }
+
+test('every Stryker version in the workflows and docs/quality.md is tracked', () => {
+    const depName = '@stryker-mutator/core';
+    const manager = (config.customManagers ?? []).find((m) => m.depNameTemplate === depName);
+    assert.ok(manager, `a customManager must track ${depName}`);
+    assert.equal(manager.datasourceTemplate, 'npm');
+    const filePatterns = manager.managerFilePatterns.map((p) => new RegExp(p.slice(1, -1)));
+    const docs = {
+        path: 'docs/quality.md',
+        text: readFileSync(new URL('../../docs/quality.md', import.meta.url), 'utf8'),
+    };
+    for (const { path, text } of [...workflows, docs]) {
+        // Any version written next to the package name, with "@" or in prose.
+        const found = text.match(/@stryker-mutator\/core(?:@|`? )v?\d[\w.-]*/g)?.length ?? 0;
+        if (!found) continue;
+        assert.ok(filePatterns.some((p) => p.test(path)), `${path} is outside managerFilePatterns`);
+        const matched = manager.matchStrings.flatMap((s) => [...text.matchAll(new RegExp(s, 'g'))]);
+        assert.equal(matched.length, found, `unmatched Stryker version in ${path}`);
+        for (const { groups } of matched) assert.match(groups?.currentValue ?? '', /^\d+\.\d+\.\d+$/);
+    }
+});

@@ -38,6 +38,17 @@
       ],
       "depNameTemplate": "rhysd/actionlint",
       "datasourceTemplate": "github-release-attachments"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the StrykerJS release mutation-check.yml installs, and the two places docs/quality.md names it. It is typed into an npm install command and the repository has no package.json, so no built-in manager reads it.",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/", "/^docs/quality\\.md$/"],
+      "matchStrings": [
+        "@stryker-mutator/core@(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "`@stryker-mutator/core` (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "@stryker-mutator/core",
+      "datasourceTemplate": "npm"
     }
   ]
 }
