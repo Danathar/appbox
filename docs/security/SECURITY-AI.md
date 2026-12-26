@@ -250,7 +250,8 @@ features is blocked.
 - **Text fed to a shell:** a shell with no script and no `-c` runs what it
   reads on stdin, so the text the command line itself puts there is checked as
   if it were typed: what `echo` or `printf` prints into it
-  (`printf 'git log --output=x\n' | sh`), printf's format string included, a
+  (`printf 'git log --output=x\n' | sh`), printf's format string and numeric
+  escapes included, with texts that have no line ending joined as printed, a
   here-string (`bash <<< '...'`) and a here-document (`bash <<'EOF'`, or
   `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
   wrapper, and the shell behind another program (`setarch x86_64 sh`,

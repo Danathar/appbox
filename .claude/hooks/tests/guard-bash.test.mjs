@@ -1597,8 +1597,18 @@ const fedAllowed = [
     "printf -- 'git log -1\\n' | sh",
     "printf '%s\\n' 'git status' 'git log -1' | sh",
     "printf '100%%\\n' | sh",
+    // text printed without a line ending, and escapes, that spell harmless commands
+    "(echo -n 'git log '; echo -1) | sh",
+    "printf '\\x67it status\\n' | sh",
+    // `%%` prints one `%`; only -e, %b and the format decode escapes; the format runs once when it takes no argument
+    "printf 'su%%do ls\\n' | sh",
+    `printf '%s\\n' 'echo a\\n${FORCED}' | sh`,
+    `echo 'echo a\\n${FORCED}' | bash`,
+    `echo -n 'echo a\\n${FORCED}' | bash`,
+    "printf 'git log -1\\n' extra | sh",
     'command echo git log -1 | sh',
     'command -v echo | sh',
+    'command -v sudo',
     '(echo git status; echo git log -1) | sh',
     '(echo git log -1) | sh',
     "bash <<< 'git log -1'",
@@ -1625,7 +1635,20 @@ const fedAllowed = [
     `echo '${FORCED}' | bash -o pipefail check.sh`,
     `echo '${FORCED}' | bash -euo pipefail check.sh`,
     `echo '${FORCED}' | bash --rcfile rc check.sh`,
+    `echo '${FORCED}' | bash --rcfile=rc check.sh`,
+    `echo '${FORCED}' | bash --rcfile my-setup check.sh`,
+    `echo '${FORCED}' | bash run-o check.sh`,
+    'bash < check.sh',
     `bash -c cat <<'EOF'\n${FORCED}\nEOF`,
+    // a printed word that closes a group is no group
+    `echo '${FORCED}'; echo all done | sh`,
+    // the command a box or host program runs starts after that program's own options
+    "distrobox host-exec -Y echo 'sudo ls'",
+    'toolbox list',
+    "toolbox run echo 'sudo ls'",
+    ...['-c', '--container', '-d', '--distro', '-r', '--release'].map((option) => `toolbox run ${option} x echo 'sudo ls'`),
+    "podman exec apps echo 'sudo ls'",
+    'podman exec web sudo ls',
 ];
 const fedBlocked = [
     [`echo '${NO_INDEX}' | bash`, /--no-index/],
@@ -1652,6 +1675,28 @@ const fedBlocked = [
     [`printf '%%\\n${FORCED}\\n' | sh`, /force push/],
     [`printf '# %s\\n' '${FORCED}' | sh`, /force push/],
     [`printf -v line '${FORCED}' | sh`, /force push/],
+    // only leading words made of -n, -e and -E alone are echo's options
+    [`echo -ne 'git status\\n${FORCED}' | sh`, /force push/],
+    [`echo '-n;${FORCED}' | sh`, /force push/],
+    [`echo '${FORCED}-e' | sh`, /force push/],
+    // a conversion with flags or a `*` width, and one with no argument left
+    ["printf 'git push %-5s origin x\\n' --force | sh", /force push/],
+    ["printf 'git push %*s origin x\\n' 3 --force | sh", /force push/],
+    ["printf 'git push %s--force origin x\\n' | sh", /force push/],
+    // text printed without a line ending is completed by the next
+    ["(echo -n 'git log '; echo '--output=x') | sh", /writes a file/],
+    ["(printf 'git log '; printf -- '--output=x\\n') | sh", /writes a file/],
+    ["(echo -e 'git log \\c'; echo '--output=x') | sh", /writes a file/],
+    ["printf x; (printf 'git log '; echo '--output=x') | sh", /writes a file/],
+    // numeric escapes
+    ["printf '\\x73udo ls\\n' | sh", /privilege escalation/],
+    ["echo -e '\\x73udo ls' | sh", /privilege escalation/],
+    ["echo -e '\\0163udo ls' | sh", /privilege escalation/],
+    ["printf '%b' '\\x73udo ls' | sh", /privilege escalation/],
+    ["printf '%b' '\\0163udo ls' | sh", /privilege escalation/],
+    ["printf '\\163udo ls\\n' | sh", /privilege escalation/],
+    ["printf '\\u0073udo ls\\n' | sh", /privilege escalation/],
+    ["printf 'git log \\x2d\\x2doutput=x\\n' | sh", /writes a file/],
     // each text passes alone; the shell runs the cd before the git
     ["{ echo 'cd /tmp'; echo 'git log -1'; } | bash", /directory change/],
     // the text reaches the shell through other commands, prefixes and groups
@@ -1664,6 +1709,8 @@ const fedBlocked = [
         'command echo P | sh',
         'command -p echo P | sh',
         'command -- echo P | sh',
+        'command -p echo P -v | sh',
+        'command -- echo P -v | sh',
         'builtin echo P | sh',
         'FOO=1 echo P | sh',
         'time -p echo P | sh',
@@ -1686,6 +1733,8 @@ const fedBlocked = [
         '(echo P) \\\n| sh',
         '(echo P) 2>\\\n&1 | sh',
         '(echo P) |& sh',
+        '(echo P)2>/dev/null | sh',
+        '(echo P) > log | sh',
         '(echo P) | cat | sh',
         // the shell stands behind another program
         'echo P | timeout 5 bash -s',
@@ -1714,6 +1763,13 @@ const fedBlocked = [
     ].map((c) => [c.replace('P', () => `'${FORCED}'`).replace(/\n'(.*)'\nEOF/, '\n$1\nEOF'), /force push/]),
     // systemd-run starts the shell outside the checkout, so its git is refused for that first
     [`systemd-run --user --pipe bash <<< '${FORCED}'`, /outside the checkout/],
+    // the command a box program runs starts after that program's own options
+    ...['-n', '--name', '-a', '--additional-flags'].map((option) => [`distrobox enter ${option} value apps`, /`distrobox enter` with no command/]),
+    ...['--', '-e', '--exec'].map((marker) => [`distrobox enter -n apps ${marker} sudo ls`, /privilege escalation/]),
+    ['toolbox run', /`toolbox run` with no command/],
+    ['toolbox run sudo ls', /privilege escalation/],
+    // gh runs no shell, but a secret file on its stdin is still seen
+    ["gh issue create -R Danathar/appbox --title x --label bash --body-file - < .env", /secret/],
     // a machine script reaches the shell the same ways
     ['(cat host/install) | bash', /machine script on stdin/],
     ['{ cat host/install; } | bash', /machine script on stdin/],
@@ -1731,7 +1787,7 @@ const fedBlocked = [
 test('too much text printed into a shell is refused before the hook runs out of memory', () => {
     const print = (times) => `printf '${'x'.repeat(1000)}%s' ${'a '.repeat(times)}`;
     for (const command of [`${print(70)}| sh`, `{ ${`${print(40)}; `.repeat(2)}} | sh`]) {
-        assert.throws(() => checkCommand(command), (err) => err instanceof OverBudget && /too much to check/.test(err.message));
+        assert.throws(() => checkCommand(command), (err) => err instanceof OverBudget && /too much to check\. Put the commands in a script file/.test(err.message));
     }
     const r = runHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `${print(70)}| sh` } }));
     assert.equal(r.status, 2);
