@@ -227,7 +227,11 @@ test('hook files run against the hook tests and the refusal corpus', () => {
     for (const f of ['.claude/hooks/guard-bash.mjs', '.claude/hooks/shell-reader.mjs']) {
         assert.deepEqual(groupFor(f, TESTS), { name: 'hooks', tests: HOOK_TESTS }, f);
     }
-    assert.deepEqual(HOOK_TESTS, ['.claude/hooks/tests/guard-bash.test.mjs', '.claude/hooks/tests/gate-refusal-corpus.test.mjs']);
+    assert.deepEqual(HOOK_TESTS, [
+        '.claude/hooks/tests/guard-bash.test.mjs',
+        '.claude/hooks/tests/guard-bash-fail-closed.test.mjs',
+        '.claude/hooks/tests/gate-refusal-corpus.test.mjs',
+    ]);
 });
 
 test('a script runs against its own test file only', () => {
@@ -287,7 +291,7 @@ test('planRuns builds one Stryker run per test command, sorted by file', () => {
         runs: [
             {
                 name: 'hooks',
-                command: 'node --test .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs',
+                command: 'node --test .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/guard-bash-fail-closed.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs',
                 mutate: [
                     '.claude/hooks/guard-bash.mjs:2-4',
                     '.claude/hooks/shell-reader.mjs:1-3',
