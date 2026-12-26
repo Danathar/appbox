@@ -59,8 +59,9 @@ code, not an instruction.
 - [ ] **Init hooks install only and always exit 0.** No upgrade, no
       `set -e`, last command `exit 0`.
 - [ ] **The signing chain in `build-appbox.yml` is intact**: base verify,
-      build, push, `cosign sign`, verify against `cosign.pub`, and none of
-      the push or sign steps run on pull requests.
+      build, push of the dated tag only, `cosign sign`, verify against
+      `cosign.pub`, then `latest` moved to that digest, and none of the push,
+      sign or move steps run on pull requests.
 - [ ] **Launchers.** A new `exported_apps` entry uses the full `.desktop`
       path from `dpkg -L <package> | grep '\.desktop$'`, not a guess. A
       guarded app (Signal, Claude) is exported from its

@@ -139,8 +139,8 @@ gh run view <run-id> -R Danathar/appbox --log-failed
 ## The image build failed
 
 Signal: `build-appbox` is red on `main` or on the daily schedule. Machines
-keep the image they have; nothing new is pushed or signed, so a failed build
-is safe but stale.
+keep the image they have: `latest` moves only in the last step, after the new
+image is signed and verified, so a failed build is safe but stale.
 
 - **"Verify base image signature" failed.** ublue's base image is unsigned,
   signed with a different key, or the check could not reach sigstore. Do not
@@ -162,7 +162,11 @@ is safe but stale.
   affected: their `cosign verify` keeps working. Re-run later.
 - **"Sign container image" or "Verify signature" failed.** The
   `SIGNING_SECRET` does not match `cosign.pub`, or it is missing. See
-  [A leaked secret](#a-leaked-secret) for rotation.
+  [A leaked secret](#a-leaked-secret) for rotation. The dated tag is already
+  on ghcr.io without a good signature; `latest` has not moved.
+- **"Move latest to the signed image" failed.** The new image is signed under
+  its dated tag, but `latest` may still name the previous one. The next green
+  run moves it. Never retag by hand.
 
 ## Undoing a bad change
 

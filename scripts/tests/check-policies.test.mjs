@@ -428,8 +428,8 @@ test('secret-argv: the old push step with a password input fails (regression for
     const b = '.github/workflows/build-appbox.yml';
     const body = edit(
         b,
-        '        id: push\n        with:\n          image: ${{ steps.build_image.outputs.image }}\n          tags: ${{ steps.build_image.outputs.tags }}\n          registry: ${{ steps.registry_case.outputs.lowercase }}',
-        `        id: push\n        env:\n          REGISTRY_USER: \${{ github.actor }}\n          REGISTRY_PASSWORD: \${{ github.token }}\n        with:\n          image: \${{ steps.build_image.outputs.image }}\n          tags: \${{ steps.build_image.outputs.tags }}\n${OLD_PUSH_WITH}`,
+        '        id: push\n        with:\n          image: ${{ steps.build_image.outputs.image }}\n          tags: ${{ steps.tags.outputs.dated }}\n          registry: ${{ steps.registry_case.outputs.lowercase }}',
+        `        id: push\n        env:\n          REGISTRY_USER: \${{ github.actor }}\n          REGISTRY_PASSWORD: \${{ github.token }}\n        with:\n          image: \${{ steps.build_image.outputs.image }}\n          tags: \${{ steps.tags.outputs.dated }}\n${OLD_PUSH_WITH}`,
     );
     const line = body.split('\n').findIndex((l) => l.includes('password: ${{ env.REGISTRY_PASSWORD }}')) + 1;
     const vs = secretFindings(run({ [b]: body }));
@@ -645,6 +645,21 @@ test('image: the build must use the exact base digest whose signature was checke
     const commented = read(b).replace(/(\n\s+)--pull=never/, '$1# --pull=never');
     assert.notEqual(commented, read(b), 'fixture edit did not apply');
     assert.ok(has(run({ [b]: commented }), /without pulling it again is missing/));
+});
+
+test('image: latest may only move to the digest whose signature was verified', () => {
+    const b = '.github/workflows/build-appbox.yml';
+    const lines = read(b).split('\n');
+    const i = lines.findIndex((l) => l.includes('skopeo copy'));
+    assert.notEqual(i, -1);
+    const without = lines.toSpliced(i, 1);
+    assert.ok(has(run({ [b]: without.join('\n') }), /"build-signing": moving latest to the verified digest is missing/));
+    // Moved before the signing.
+    const early = without.toSpliced(without.findIndex((l) => l.includes('cosign sign')), 0, lines[i]);
+    assert.ok(has(run({ [b]: early.join('\n') }), /"build-signing": moving latest to the verified digest is out of order/));
+    // Copied from a tag, which may name another image by then.
+    const byTag = edit(b, '"docker://${IMAGE}@${DIGEST}"', '"docker://${IMAGE}:20261107"');
+    assert.ok(has(run({ [b]: byTag }), /"build-signing": moving latest to the verified digest is missing/));
 });
 
 test('image: a commented-out signing step does not count', () => {

@@ -25,9 +25,9 @@ succeeds: the old image stays on ghcr.
      vendor repo was down. Re-run once (`gh run rerun <id> -R Danathar/appbox
      --failed`) if it looks transient; otherwise fix `packages/appbox.packages`
      or `scripts/appbox.sh`.
-   - **Install cosign, Push To GHCR, Sign, Verify signature:** usually an
-     outage (a sigstore Rekor outage once held CI for hours) or a secret
-     problem. Report; never print or change `SIGNING_SECRET`.
+   - **Install cosign, Push To GHCR, Sign, Verify signature, Move latest:**
+     usually an outage (a sigstore Rekor outage once held CI for hours) or a
+     secret problem. Report; never print or change `SIGNING_SECRET`.
 3. If a fix is needed, open one PR on a branch with the smallest change, the
    failing and passing run links, and the machine impact. Never bake a
    proprietary package into the image to get a build green.
