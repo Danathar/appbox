@@ -3057,6 +3057,11 @@ function checkFunctionCallRedirect(call, state) {
 // no word, so a redirection after it sits on a segment with no words.
 const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
 
+// The most redirection targets spreadGroupRedirects() copies for one line. Each
+// copy is kept, so a line with thousands of distinct targets would run out of
+// memory inside the time budget, and a crashed hook does not block.
+const MAX_SPREAD = 1_000_000;
+
 /**
  * A redirection written after a group closer (`{ git log --stdin; } <.env`,
  * `( git diff HEAD ) >.env`, `done >.env`, `coproc { ...; } <.env`) applies to
@@ -3064,15 +3069,39 @@ const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
  * segment. Give it to every earlier segment in the line as well: where the
  * group began is not tracked, and reading more commands than the shell would
  * can only refuse more. A command's own `<` wins over the group's, as in bash.
+ *
+ * The line is read once, backwards, and segments with no target of their own
+ * share one list of the later closers' targets, each named once.
  */
 function spreadGroupRedirects(segments) {
-    segments.forEach((closer, at) => {
-        if (!closer.every((w) => GROUP_CLOSERS.has(w))) return;
-        for (const inner of segments.slice(0, at)) {
-            if (inner.stdinFrom === undefined) inner.stdinFrom = closer.stdinFrom;
-            inner.outs = [...inner.outs, ...closer.outs];
+    const seen = new Set();
+    let later = [];
+    let laterStdin;
+    let copied = 0;
+    const joined = (first, rest) => {
+        copied += first.length + rest.length;
+        if (copied > MAX_SPREAD) {
+            throw new OverBudget(
+                'Blocked: this command redirects too many command groups to check. ' +
+                    'Put the commands in a script file, or run them as commands of their own.'
+            );
         }
-    });
+        return [...first, ...rest];
+    };
+    for (let at = segments.length - 1; at >= 0; at--) {
+        spend();
+        const words = segments[at];
+        const { stdinFrom, outs } = words;
+        if (stdinFrom === undefined) words.stdinFrom = laterStdin;
+        if (later.length) words.outs = outs.length ? joined(outs, later) : later;
+        if (!words.every((w) => GROUP_CLOSERS.has(w))) continue;
+        laterStdin = stdinFrom ?? laterStdin;
+        const fresh = [...new Set(outs)].filter((o) => !seen.has(o));
+        if (fresh.length) {
+            for (const o of fresh) seen.add(o);
+            later = joined(fresh, later);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
