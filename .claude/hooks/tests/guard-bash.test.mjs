@@ -2181,6 +2181,22 @@ test('a long command line is decided within the time budget', () => {
     assert.ok(Date.now() - started < 5000);
 });
 
+test('many group redirections are decided within the time budget', () => {
+    const started = Date.now();
+    assert.equal(checkCommand(')>1'.repeat(2000)), null);
+    assert.ok(Date.now() - started < 5000);
+});
+
+test('too many distinct group redirection targets are refused before they fill memory', () => {
+    const command = Array.from({ length: 3000 }, (_, i) => `)>${i}`).join('');
+    assert.throws(() => checkCommand(command), OverBudget);
+});
+
+test('every group redirection reaches the commands before it', () => {
+    assert.match(checkCommand('{ { git log -1; } >out.txt; } >.env')?.reason ?? '', /\.env/);
+    assert.match(checkCommand('{ { git log -1; } >.env; } >out.txt')?.reason ?? '', /\.env/);
+});
+
 // --- The owner switch (APPBOX_OWNER_SESSION=1 in Claude Code's own environment) ---
 
 // The machine-setup commands docs/install.md runs in an owner session.
