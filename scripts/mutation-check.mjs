@@ -49,7 +49,11 @@ export const SURVIVING = new Set(['Survived', 'NoCoverage']);
 
 // The tests that exercise the guard hook and its reader. shell-reader.test.mjs
 // is left out on purpose (see the header).
-export const HOOK_TESTS = ['.claude/hooks/tests/guard-bash.test.mjs', '.claude/hooks/tests/gate-refusal-corpus.test.mjs'];
+export const HOOK_TESTS = [
+    '.claude/hooks/tests/guard-bash.test.mjs',
+    '.claude/hooks/tests/guard-bash-fail-closed.test.mjs',
+    '.claude/hooks/tests/gate-refusal-corpus.test.mjs',
+];
 export const HASH_PIN_TESTS = new Set(['.claude/hooks/tests/shell-reader.test.mjs']);
 
 const HOOK_SOURCE = /^\.claude\/hooks\/[^/]+\.mjs$/;
