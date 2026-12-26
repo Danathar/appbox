@@ -86,14 +86,14 @@ request (#117, #154). `scripts/mutation-check.mjs` does that audit for the chang
   `test` needs and never a required check.
 - **What it mutates:** only the added and changed lines (`git diff -U0 <base>...HEAD`) of
   `.claude/hooks/*.mjs` and `scripts/*.mjs`. Tests are never mutated.
-- **Which tests it runs:** [StrykerJS](https://stryker-mutator.io/) `@stryker-mutator/core` 10.0.0 with its
+- **Which tests it runs:** [StrykerJS](https://stryker-mutator.io/) `@stryker-mutator/core` 10.2.0 with its
   built-in `command` test runner, so the tests stay plain `node --test` files. Hook files run against
   `node --test` on the files listed in `HOOK_TESTS` in `scripts/mutation-check.mjs`; a
   script `scripts/<name>.mjs` runs against `scripts/tests/<name>.test.mjs`, and a changed script without one
   is reported. `.claude/hooks/tests/shell-reader.test.mjs` is never in a command: it pins the reader's sha256,
   so it fails for every mutant and would count each one as killed.
 - **No dependency:** install the pinned Stryker with `npm install --prefix <dir> --no-save --ignore-scripts
-  --no-audit --no-fund @stryker-mutator/core@10.0.0`, outside the checkout; the repository has no
+  --no-audit --no-fund @stryker-mutator/core@10.2.0`, outside the checkout; the repository has no
   `package.json`. `scripts/mutation-check.mjs` is dependency-free and `stryker.config.mjs` holds the Stryker
   settings.
 - **Result:** exit 0 means no new survivor, 1 a new survivor (each listed, and in the step summary when
