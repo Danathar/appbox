@@ -2212,6 +2212,8 @@ function decodeEscapes(text, pattern) {
     let stopped = false;
     const decoded = text.replace(pattern, (all, body, at) => {
         if (stopped) return '';
+        // bash keeps the backslash of \" \' and \? here, unlike in $'...' and a printf format
+        if (/['"?]/.test(body)) return all;
         if (body !== 'c') return decodeEscape(body);
         stopped = true;
         return '';

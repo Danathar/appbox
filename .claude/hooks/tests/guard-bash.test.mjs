@@ -1782,6 +1782,10 @@ const fedBlocked = [
     [`bash -euo pipefail -c '${FORCED}'`, /force push/],
     // repeated redirects after a `)` must not stall the pipe test
     [`echo ')${'>11'.repeat(40)}'; ${FORCED}`, /force push/],
+    // echo -e and %b keep the backslash of an escaped quote, so it quotes nothing
+    [`echo -e 'echo \\" ; ${FORCED} ; echo \\"' | sh`, /force push/],
+    [`printf '%b' 'echo \\" ; ${FORCED} ; echo \\"' | sh`, /force push/],
+    [`echo -e "echo \\\\' ; ${FORCED} ; echo \\\\'" | sh`, /force push/],
 ];
 
 test('too much text printed into a shell is refused before the hook runs out of memory', () => {
