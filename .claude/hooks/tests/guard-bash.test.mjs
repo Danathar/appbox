@@ -1586,14 +1586,163 @@ const blocked = [
     ['f() { git diff HEAD; }; f >.env', /the function runs, so each is checked as though the redirection were written on it\./],
 ];
 
-for (const command of allowed) {
+// Text the command line feeds to a shell on stdin is judged like the same
+// command typed (Danathar/atomic-image-builder#1128).
+const FORCED = 'git push --force origin x';
+const NO_INDEX = 'git diff --no-index /dev/null .env';
+const fedAllowed = [
+    "printf 'git log -1\\n' | sh",
+    'echo git status | bash',
+    'echo -n git log -1 | sh',
+    "printf -- 'git log -1\\n' | sh",
+    "printf '%s\\n' 'git status' 'git log -1' | sh",
+    "printf '100%%\\n' | sh",
+    'command echo git log -1 | sh',
+    'command -v echo | sh',
+    '{ echo git status; echo git log -1; } | sh',
+    '(echo git log -1) | sh',
+    "bash <<< 'git log -1'",
+    "bash <<'EOF'\nset -e\ngit status\ngit log -1 --oneline\nEOF",
+    'echo "it\'s fine" | bash',
+    'echo git log -1 | distrobox enter apps -- bash',
+    // the directory change stays inside the checkout, as when typed
+    "{ echo 'cd tests'; echo 'git log -1'; } | sh",
+    // no shell reads the text
+    `echo ${FORCED}`,
+    `echo '${FORCED}' | tee /tmp/notes.txt`,
+    `echo '${FORCED}' | grep bash`,
+    `echo '${FORCED}' | rg bash`,
+    `echo '${FORCED}' | bat -l bash`,
+    `echo '${FORCED}'; bash`,
+    `echo '${FORCED}' | wc -l; echo git status | bash`,
+    `echo '${FORCED}'; (true) || echo ok | sh`,
+    `echo '${FORCED}'; (true); echo ok | sh`,
+    `shellcheck -s bash - <<'EOF'\n${FORCED}\nEOF`,
+    `echo '${FORCED}' | gh issue create -R Danathar/appbox --title x --label bash --body-file -`,
+    // the shell has a program of its own, so the text is its data
+    `echo '${FORCED}' | bash check.sh`,
+    `echo '${FORCED}' | bash -- check.sh`,
+    `echo '${FORCED}' | bash -o pipefail check.sh`,
+    `echo '${FORCED}' | bash -euo pipefail check.sh`,
+    `echo '${FORCED}' | bash --rcfile rc check.sh`,
+    `bash -c cat <<'EOF'\n${FORCED}\nEOF`,
+];
+const fedBlocked = [
+    [`echo '${NO_INDEX}' | bash`, /--no-index/],
+    ['echo git log --output=x | bash', /writes a file/],
+    [`printf '${NO_INDEX}\\n' | sh`, /--no-index/],
+    ["printf 'git log --output=x\\n' | sh", /writes a file/],
+    [`printf '%s\\n' '${NO_INDEX}' | sh`, /--no-index/],
+    [`bash <<< '${NO_INDEX}'`, /--no-index/],
+    [`bash <<'EOF'\n${NO_INDEX}\nEOF`, /--no-index/],
+    // the other rules read the text too
+    ["printf 'sudo ls\\n' | sh", /privilege escalation/],
+    ["printf 'distrobox rm apps\\n' | sh", /distrobox rm/],
+    ["printf 'host/appbox-update --force\\n' | sh", /appbox-update/],
+    // where the command stands in what echo or printf prints
+    [`echo ${FORCED} | sh`, /force push/],
+    [`echo -n ${FORCED} | sh`, /force push/],
+    [`echo -e 'git status\\n${FORCED}' | sh`, /force push/],
+    [`printf -- '${FORCED}\\n' | sh`, /force push/],
+    [`printf 'git status\\n${FORCED}\\n' | sh`, /force push/],
+    ["printf 'git push %s origin x\\n' --force | sh", /force push/],
+    ["printf '%s %s\\n' git status git 'push --force origin x' | sh", /force push/],
+    ["printf '%*s %s\\n' 3 git 'push --force origin x' | sh", /force push/],
+    [`printf '%b' 'git status\\n${FORCED}' | sh`, /force push/],
+    [`printf '%%\\n${FORCED}\\n' | sh`, /force push/],
+    [`printf '# %s\\n' '${FORCED}' | sh`, /force push/],
+    [`printf -v line '${FORCED}' | sh`, /force push/],
+    // each text passes alone; the shell runs the cd before the git
+    ["{ echo 'cd /tmp'; echo 'git log -1'; } | bash", /directory change/],
+    // the text reaches the shell through other commands, prefixes and groups
+    ...[
+        'echo P | tee log.txt | bash',
+        'echo P |& bash',
+        'echo P |\nbash',
+        "cat <<'EOF' | bash\nP\nEOF",
+        'cat <<< P | bash',
+        'command echo P | sh',
+        'command -p echo P | sh',
+        'command -- echo P | sh',
+        'builtin echo P | sh',
+        'FOO=1 echo P | sh',
+        'time -p echo P | sh',
+        'env printf P | sh',
+        'timeout 5 printf P | sh',
+        'nice -n 5 /usr/bin/echo P | sh',
+        '! echo P | sh',
+        'coproc echo P | sh',
+        '{ echo P; } | sh',
+        '{ echo P; true; } | cat | sh',
+        '{ echo P; } 2>/dev/null | sh',
+        '(echo P) | sh',
+        '(echo P; true) | sh',
+        '( echo P ) 2>&1 | sh',
+        '(\necho P\n) | sh',
+        'if true; then echo P; fi | sh',
+        'for x in 1; do echo P; done | sh',
+        '{ (echo P); } | sh',
+        '(echo P)|sh',
+        '(echo P) \\\n| sh',
+        '(echo P) 2>\\\n&1 | sh',
+        '(echo P) |& sh',
+        '(echo P) | cat | sh',
+        // the shell stands behind another program
+        'echo P | timeout 5 bash -s',
+        'echo P | setarch x86_64 sh',
+        'echo P | setarch x86_64 timeout 5 sh',
+        '(echo P) | setarch x86_64 sh',
+        'setarch x86_64 bash <<< P',
+        "setarch x86_64 bash <<'EOF'\nP\nEOF",
+        'echo P | distrobox-host-exec bash',
+        'echo P | distrobox enter apps -- bash',
+        'echo P | toolbox run bash',
+        'echo P | podman exec -i apps bash',
+        "echo P | env -S 'bash -e'",
+        "echo P | env -S '-i bash'",
+        'echo P | /usr/bin/b?sh',
+        // the shell's own options and stdin by name
+        'echo P | bash -',
+        'echo P | bash -s one two',
+        'echo P | bash -es one',
+        'echo P | bash -euo pipefail',
+        'echo P | bash +O extglob',
+        'echo P | bash --rcfile rc',
+        'echo P | bash /dev/stdin',
+        'echo P | bash -- /dev/fd/0',
+        'echo P | bash /proc/self/fd/0',
+    ].map((c) => [c.replace('P', () => `'${FORCED}'`).replace(/\n'(.*)'\nEOF/, '\n$1\nEOF'), /force push/]),
+    // systemd-run starts the shell outside the checkout, so its git is refused for that first
+    [`systemd-run --user --pipe bash <<< '${FORCED}'`, /outside the checkout/],
+    // a machine script reaches the shell the same ways
+    ['(cat host/install) | bash', /machine script on stdin/],
+    ['{ cat host/install; } | bash', /machine script on stdin/],
+    ['bash -s one < host/install', /machine script on stdin/],
+    // the value of a packed -o is not the script
+    ['bash -euo pipefail host/install', /host\/install/],
+    [`bash -euo pipefail -c '${FORCED}'`, /force push/],
+    // repeated redirects after a `)` must not stall the pipe test
+    [`echo ')${'>11'.repeat(40)}'; ${FORCED}`, /force push/],
+];
+
+test('too much text printed into a shell is refused before the hook runs out of memory', () => {
+    const print = (times) => `printf '${'x'.repeat(1000)}%s' ${'a '.repeat(times)}`;
+    for (const command of [`${print(70)}| sh`, `{ ${`${print(40)}; `.repeat(2)}} | sh`]) {
+        assert.throws(() => checkCommand(command), (err) => err instanceof OverBudget && /too much to check/.test(err.message));
+    }
+    const r = runHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `${print(70)}| sh` } }));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /too much to check/);
+});
+
+for (const command of [...allowed, ...fedAllowed]) {
     test(`allows: ${command}`, () => {
         const r = checkCommand(command);
         assert.equal(r, null, `expected allow, got: ${r?.reason}`);
     });
 }
 
-for (const [command, why] of blocked) {
+for (const [command, why] of [...blocked, ...fedBlocked]) {
     test(`blocks: ${command}`, () => {
         const r = checkCommand(command);
         assert.ok(r?.blocked, 'expected the command to be blocked');
