@@ -88,7 +88,7 @@ request (#117, #154). `scripts/mutation-check.mjs` does that audit for the chang
   `.claude/hooks/*.mjs` and `scripts/*.mjs`. Tests are never mutated.
 - **Which tests it runs:** [StrykerJS](https://stryker-mutator.io/) `@stryker-mutator/core` 10.0.0 with its
   built-in `command` test runner, so the tests stay plain `node --test` files. Hook files run against
-  `node --test .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs`; a
+  `node --test` on the files listed in `HOOK_TESTS` in `scripts/mutation-check.mjs`; a
   script `scripts/<name>.mjs` runs against `scripts/tests/<name>.test.mjs`, and a changed script without one
   is reported. `.claude/hooks/tests/shell-reader.test.mjs` is never in a command: it pins the reader's sha256,
   so it fails for every mutant and would count each one as killed.
