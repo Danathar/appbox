@@ -1997,6 +1997,8 @@ function checkFindExec(args, state) {
 
 /** Shell options that take the next word as their value (`bash -o pipefail script`, `bash -euo pipefail script`). */
 const SHELL_VALUE_OPTS = /^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/;
+/** The same with the `o` anywhere in the cluster (`bash -oc pipefail '...'`). `-norc` is a long option. */
+const SHELL_PACKED_VALUE_OPTS = /^(?:[-+](?!norc$)[a-zA-Z]*[oO][a-zA-Z]*|--rcfile|--init-file)$/;
 
 /**
  * A shell's own options and its first operand, read as the shell reads them:
@@ -2005,7 +2007,7 @@ const SHELL_VALUE_OPTS = /^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/;
  * positional parameters), never the shell's options, so `bash host/install -n`
  * runs host/install with $1=-n.
  */
-function shellInvocation(args) {
+function shellInvocation(args, valueOpts = SHELL_VALUE_OPTS) {
     const options = [];
     let at = -1;
     for (let k = 0; k < args.length; k++) {
@@ -2014,7 +2016,7 @@ function shellInvocation(args) {
             at = k + 1 < args.length ? k + 1 : -1;
             break;
         }
-        if (SHELL_VALUE_OPTS.test(a)) {
+        if (valueOpts.test(a)) {
             options.push(a, args[k + 1] ?? '');
             k++;
         } else if (/^[-+]./.test(a)) {
@@ -2066,7 +2068,12 @@ function checkShell(cmd, args, words, state) {
         if (/^\$\([\s\S]*\)$|^`[\s\S]*`$/.test(script.trim()) && extractSubstitutions(script).some(readsScript)) {
             return block(`Blocked: \`${cmd} -c\` runs the text of a machine script. ${SCRIPT_WHY.updater}`);
         }
-        return checkCommand(script, Object.create(state));
+        // With the `o` earlier in a cluster the command string is a later word. Both are
+        // checked, so this can only refuse more.
+        const later = shellInvocation(args, SHELL_PACKED_VALUE_OPTS).at;
+        const r = checkCommand(script, Object.create(state));
+        if (r || later === -1 || later === at) return r;
+        return checkCommand(args[later], Object.create(state));
     }
     if (syntaxOnly) return null;
     if (cmd === 'fish' && fishScripts(args).length) return null;
@@ -2207,18 +2214,26 @@ function decodeEscape(body) {
     return code ? String.fromCodePoint(code) : '';
 }
 
-/** `text` as `echo -e` or `%b` prints it. `stopped` is true after `\c`, which ends all output. */
+/**
+ * `text` as `echo -e` or `%b` prints it. `stopped` is true after `\c`, which
+ * ends all output: `text` ends there, and `whole` keeps the words after it, to
+ * be read on their own so that cutting them refuses no less.
+ */
 function decodeEscapes(text, pattern) {
-    let stopped = false;
-    const decoded = text.replace(pattern, (all, body, at) => {
-        if (stopped) return '';
-        // bash keeps the backslash of \" \' and \? here, unlike in $'...' and a printf format
-        if (/['"?]/.test(body)) return all;
-        if (body !== 'c') return decodeEscape(body);
-        stopped = true;
-        return '';
+    let end = -1;
+    let grown = 0;
+    const whole = text.replace(pattern, (all, body, at) => {
+        let out = '';
+        if (end === -1) {
+            if (body === 'c') end = at + grown;
+            // bash keeps the backslash of \" \' and \? here, unlike in $'...' and a printf format
+            else out = /['"?]/.test(body) ? all : decodeEscape(body);
+        }
+        grown += out.length - all.length;
+        return out;
     });
-    return { text: decoded, stopped };
+    const stopped = end !== -1;
+    return { text: stopped ? whole.slice(0, end) : whole, whole, stopped };
 }
 
 /**
@@ -2230,30 +2245,41 @@ function printfOutput(format, args) {
     let used = 0;
     let printed = '';
     let before;
-    let stopped = false;
+    let end = -1; // where a `%b` that met `\c` ended all output
     do {
         spend();
         before = used;
-        printed += format.replace(FORMAT_PARTS, (all, escape, flags, type) => {
-            if (stopped) return '';
-            if (escape !== undefined) return decodeEscape(escape);
-            if (all === '%%') return '%';
-            used += flags.split('*').length - 1; // each `*` takes an argument as a width
-            const value = args[used++] ?? '';
-            if (type !== 'b') return value;
-            const decoded = decodeEscapes(value, PERCENT_B_ESCAPES);
-            stopped = decoded.stopped;
-            return decoded.text;
+        const start = printed.length;
+        let grown = 0;
+        printed += format.replace(FORMAT_PARTS, (all, escape, flags, type, at) => {
+            let out = '';
+            // after the end the conversions print nothing; the literal text stays in `whole`
+            if (end === -1 && escape !== undefined) {
+                out = decodeEscape(escape);
+            } else if (end === -1 && all === '%%') {
+                out = '%';
+            } else if (end === -1) {
+                used += flags.split('*').length - 1; // each `*` takes an argument as a width
+                out = args[used++] ?? '';
+                if (type === 'b') {
+                    const decoded = decodeEscapes(out, PERCENT_B_ESCAPES);
+                    if (decoded.stopped) end = start + at + grown + decoded.text.length;
+                    out = decoded.whole;
+                }
+            }
+            grown += out.length - all.length;
+            return out;
         });
         if (printed.length > MAX_PRINTED) throw tooMuchPrinted();
-    } while (!stopped && used > before && used < args.length);
-    return printed;
+    } while (end === -1 && used > before && used < args.length);
+    return { text: end === -1 ? printed : printed.slice(0, end), whole: printed };
 }
 
 /**
- * What an `echo` or `printf` segment prints, as `{ text, end, operands }`, or
- * null for any other command. `end` is the newline `echo` prints after `text`,
- * empty with -n or after `\c`; printf's `text` already holds all it prints.
+ * What an `echo` or `printf` segment prints, as `{ text, whole, end, operands }`,
+ * or null for any other command. `whole` is `text` with what `\c` cut off.
+ * `end` is the newline `echo` prints after `text`, empty with -n or after `\c`;
+ * printf's `text` already holds all it prints.
  * `echo` keeps every word after its own leading -n/-e/-E, since a later one is
  * an option of the printed command. `operands` is printf's arguments without
  * the format, read on their own as well, so a format that would hide them
@@ -2266,19 +2292,22 @@ function printedBy(segment) {
         let newline = true;
         while (/^-[neE]+$/.test(rest[0] ?? '')) {
             const option = rest.shift();
-            escapes ||= option.includes('e');
+            // the last of -e and -E wins
+            escapes = /e[^E]*$/.test(option) || (escapes && !option.includes('E'));
             newline &&= !option.includes('n');
         }
         const joined = rest.join(' ');
-        const { text, stopped } = escapes ? decodeEscapes(joined, ECHO_ESCAPES) : { text: joined, stopped: false };
-        return { text, end: newline && !stopped ? '\n' : '' };
+        const { text, whole, stopped } = escapes
+            ? decodeEscapes(joined, ECHO_ESCAPES)
+            : { text: joined, whole: joined, stopped: false };
+        return { text, whole, end: newline && !stopped ? '\n' : '' };
     }
     if (basename(name) !== 'printf') return null;
     if (rest[0] === '--') rest.shift();
     // `printf -v NAME FORMAT` prints nothing, but it is read as though it did: that can only refuse more.
     if (rest[0] === '-v') rest.splice(0, 2);
     const [format = '', ...args] = rest;
-    return { text: printfOutput(format, args), end: '', operands: args.filter((a) => !a.startsWith('-')).join(' ') };
+    return { ...printfOutput(format, args), end: '', operands: args.filter((a) => !a.startsWith('-')).join(' ') };
 }
 
 /**
@@ -2299,7 +2328,7 @@ function fedTexts(words, feeders) {
     for (const segment of new Set([words, ...feeders])) {
         spend();
         const printed = printedBy(segment);
-        printedLength += printed?.text.length ?? 0;
+        printedLength += printed?.whole.length ?? 0;
         if (printedLength > MAX_PRINTED) throw tooMuchPrinted();
         const { heredocBody, hereString } = segment;
         for (const [text, end] of [[heredocBody, ''], [hereString, '\n'], [printed?.text, printed?.end]]) {
@@ -2308,6 +2337,7 @@ function fedTexts(words, feeders) {
             exact.push(text + end);
         }
         if (printed?.operands) alone.push(printed.operands);
+        if (printed && printed.whole !== printed.text) alone.push(printed.whole);
     }
     if (program.length > 1) {
         alone.push(program.join('\n'));

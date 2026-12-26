@@ -1786,6 +1786,16 @@ const fedBlocked = [
     [`echo -e 'echo \\" ; ${FORCED} ; echo \\"' | sh`, /force push/],
     [`printf '%b' 'echo \\" ; ${FORCED} ; echo \\"' | sh`, /force push/],
     [`echo -e "echo \\\\' ; ${FORCED} ; echo \\\\'" | sh`, /force push/],
+    // the last of -e and -E wins, so these escapes are printed as written
+    [`echo -eE 'true \\x23 ; ${FORCED}' | sh`, /force push/],
+    [`echo -e -E 'true \\x23 ; ${FORCED}' | sh`, /force push/],
+    // \c ends all output, literal text included, so the next text completes the line
+    ["(echo -e 'git log \\cX'; echo '--output=x') | sh", /writes a file/],
+    ["(printf '%bX' 'git log \\c'; echo '--output=x') | sh", /writes a file/],
+    // what \c cuts off is still read on its own
+    [`echo -e 'true \\c ; ${FORCED}' | sh`, /force push/],
+    // an o earlier in the cluster still takes the next word as its value
+    [`bash -oc pipefail '${NO_INDEX}'`, /--no-index/],
 ];
 
 test('too much text printed into a shell is refused before the hook runs out of memory', () => {
