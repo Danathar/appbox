@@ -69,7 +69,8 @@ own permissions; a stolen GitHub token used to push to `main`.
 Rules that follow from it:
 
 - **Never weaken a verification step.** The base image check, `cosign sign`,
-  the verify-after-sign step in `build-appbox.yml`, and the pull, verify,
+  the verify-after-sign step in `build-appbox.yml`, the move of `latest` only
+  after it, and the pull, verify,
   re-check, recreate-from-digest order in `host/appbox-update` stay, in that
   order. Never add `--insecure-ignore-tlog`, `--allow-insecure-registry`,
   `--tls-verify=false`, `trusted=yes`, `--allow-unauthenticated` or

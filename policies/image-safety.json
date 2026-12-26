@@ -46,7 +46,8 @@
                 { "pattern": "--pull=never", "why": "building from the verified local base without pulling it again" },
                 { "pattern": "redhat-actions/push-to-registry@|\\b(?:buildah|podman) push\\b", "why": "the push to ghcr.io" },
                 { "pattern": "\\bcosign sign\\b", "why": "signing the pushed digest" },
-                { "pattern": "cosign verify --key cosign\\.pub", "why": "verifying the new signature against the committed cosign.pub" }
+                { "pattern": "cosign verify --key cosign\\.pub", "why": "verifying the new signature against the committed cosign.pub" },
+                { "pattern": "\\bskopeo copy [^\\n]*--preserve-digests [^\\n]*@\\$\\{DIGEST\\}[^\\n]*:latest\\b", "why": "moving latest to the verified digest" }
             ]
         },
         {

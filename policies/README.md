@@ -90,7 +90,10 @@ The Tier 2 invariants of the image and of `host/appbox-update`.
   digest (`image@${digest}`) with
   `cosign verify --key keys/ublue-os-toolboxes.pub`, build with
   `--pull=never` so the build uses that verified copy and cannot fetch a
-  different one, push, `cosign sign`, then `cosign verify --key cosign.pub`.
+  different one, push, `cosign sign`, `cosign verify --key cosign.pub`, then
+  `skopeo copy --preserve-digests` from that digest (`@${DIGEST}`) to
+  `:latest`. That the push itself leaves `latest` alone is checked by
+  `scripts/tests/build-workflow.test.mjs`.
 - **The updater verifies before it replaces** (sequence `host-rebuild`, in
   `host/appbox-update`): `podman pull`, `verify --key`, the second
   `app_running_in_box` check, `image=${pinned}` and `pull=false` in the temp

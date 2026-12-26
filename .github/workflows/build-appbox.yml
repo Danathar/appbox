@@ -64,7 +64,10 @@ jobs:
       # latest, plus a dated tag to roll back to if an update breaks something
       - name: Image tags
         id: tags
-        run: echo "tags=latest $(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+        run: |
+          dated=$(date -u +%Y%m%d)
+          echo "dated=${dated}" >> "$GITHUB_OUTPUT"
+          echo "tags=latest ${dated}" >> "$GITHUB_OUTPUT"
 
       # Build metadata
       - name: Image Metadata
@@ -120,14 +123,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Push the image to GHCR (Image Registry), with the login above
+      # Push the image to GHCR (Image Registry), with the login above. Only the
+      # dated tag goes up here: machines pull `latest`, so it moves in the last
+      # step, once the digest is signed and the signature verifies.
       - name: Push To GHCR
         uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v3.0.1
         if: github.event_name != 'pull_request'
         id: push
         with:
           image: ${{ steps.build_image.outputs.image }}
-          tags: ${{ steps.build_image.outputs.tags }}
+          tags: ${{ steps.tags.outputs.dated }}
           registry: ${{ steps.registry_case.outputs.lowercase }}
 
       # Sign container
@@ -148,6 +153,18 @@ jobs:
           cosign verify --key cosign.pub ${{ steps.registry_case.outputs.lowercase }}/${{ matrix.containerfile }}@"${DIGEST}" > /dev/null
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+
+      # A copy inside the registry, from the digest that was just verified.
+      # --preserve-digests fails rather than tag a manifest the signature does
+      # not cover. If any step above failed, `latest` stays on the last image
+      # machines can verify. skopeo reads the login-action login.
+      - name: Move latest to the signed image
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.registry_case.outputs.lowercase }}/${{ matrix.containerfile }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          skopeo copy --retry-times 3 --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:latest"
 
       - name: Echo outputs
         if: github.event_name != 'pull_request'

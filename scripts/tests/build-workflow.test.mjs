@@ -34,3 +34,34 @@ test('the image is checked after it is built and before it is published', () => 
     assert.match(step, /E2E_SKIP_BUILD: '1'/);
     assert.match(step, /run: bash tests\/e2e\/run\.sh/);
 });
+
+// Machines pull `latest` and refuse an image without a good signature. Pushed
+// before the signing, `latest` stays on such an image whenever a later step
+// fails, until the next build.
+test('latest moves only after the pushed digest is signed and verified', () => {
+    const lines = code.map((l) => l.trim());
+    const at = (needle) => {
+        const i = lines.findIndex((l) => l.includes(needle));
+        assert.notEqual(i, -1, needle);
+        return i;
+    };
+    const step = (name) => {
+        const from = at(`- name: ${name}`);
+        const next = lines.findIndex((l, i) => i > from && l.startsWith('- name:'));
+        return lines.slice(from, next === -1 ? undefined : next);
+    };
+    assert.ok(step('Image tags').includes('echo "dated=${dated}" >> "$GITHUB_OUTPUT"'));
+    const pushed = step('Push To GHCR').filter((l) => l.startsWith('tags:'));
+    assert.deepEqual(pushed, ['tags: ${{ steps.tags.outputs.dated }}']);
+    const order = ['Push To GHCR', 'Sign container image', 'Verify signature', 'Move latest to the signed image'];
+    const positions = order.map((name) => at(`- name: ${name}`));
+    assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+    const move = step('Move latest to the signed image');
+    assert.ok(move.includes('DIGEST: ${{ steps.push.outputs.digest }}'));
+    // The default condition is success(); anything else here could run the
+    // move after a failed signing.
+    assert.deepEqual(move.filter((l) => l.startsWith('if:')), ["if: github.event_name != 'pull_request'"]);
+    for (const name of order) {
+        assert.ok(!step(name).some((l) => l.startsWith('continue-on-error:')), name);
+    }
+});
