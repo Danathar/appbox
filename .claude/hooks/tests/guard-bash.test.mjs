@@ -1599,14 +1599,14 @@ const fedAllowed = [
     "printf '100%%\\n' | sh",
     'command echo git log -1 | sh',
     'command -v echo | sh',
-    '{ echo git status; echo git log -1; } | sh',
+    '(echo git status; echo git log -1) | sh',
     '(echo git log -1) | sh',
     "bash <<< 'git log -1'",
     "bash <<'EOF'\nset -e\ngit status\ngit log -1 --oneline\nEOF",
     'echo "it\'s fine" | bash',
     'echo git log -1 | distrobox enter apps -- bash',
     // the directory change stays inside the checkout, as when typed
-    "{ echo 'cd tests'; echo 'git log -1'; } | sh",
+    "(echo 'cd tests'; echo 'git log -1') | sh",
     // no shell reads the text
     `echo ${FORCED}`,
     `echo '${FORCED}' | tee /tmp/notes.txt`,
@@ -1717,6 +1717,9 @@ const fedBlocked = [
     // a machine script reaches the shell the same ways
     ['(cat host/install) | bash', /machine script on stdin/],
     ['{ cat host/install; } | bash', /machine script on stdin/],
+    // a brace could build a script's name, so a `{ }` group piped into a shell is refused whatever it prints
+    ['{ echo git status; echo git log -1; } | sh', /machine script on stdin/],
+    ["{ echo 'cd tests'; echo 'git log -1'; } | sh", /machine script on stdin/],
     ['bash -s one < host/install', /machine script on stdin/],
     // the value of a packed -o is not the script
     ['bash -euo pipefail host/install', /host\/install/],

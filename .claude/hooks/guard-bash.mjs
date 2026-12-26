@@ -417,14 +417,9 @@ function scriptOperand(words, operand = true) {
     return null;
 }
 
-/**
- * True if a tokenized segment names a machine script as an argument or reads one with `<`.
- * Reserved words in front of the command are skipped: the `{` or `}` of a group
- * (`{ echo x; } | sh`) is not a file name with a brace group in it.
- */
+/** True if a tokenized segment names a machine script as an argument or reads one with `<`. */
 function segmentReadsScript(seg) {
-    const at = seg.findIndex((a) => !KEYWORDS.has(a));
-    return (at !== -1 && seg.slice(at).some((a) => machineScript(a, true))) || (seg.stdinFrom !== undefined && machineScript(seg.stdinFrom, true));
+    return seg.some((a) => machineScript(a, true)) || (seg.stdinFrom !== undefined && machineScript(seg.stdinFrom, true));
 }
 
 /** True if a command line (a substitution body) reads or names a machine script. */
@@ -2088,14 +2083,17 @@ function checkShell(cmd, args, words, state) {
     const feeders = pipeFeeders(words);
     const reads =
         (hereString !== undefined && extractSubstitutions(hereString).some(readsScript)) ||
-        (stdinFrom !== undefined && machineScript(stdinFrom, true)) ||
-        feeders.some(segmentReadsScript);
-    if (reads) return block(`Blocked: \`${cmd}\` reading a machine script on stdin runs it. ${SCRIPT_WHY.updater}`);
+        (stdinFrom !== undefined && machineScript(stdinFrom, true));
+    const refusal = block(`Blocked: \`${cmd}\` reading a machine script on stdin runs it. ${SCRIPT_WHY.updater}`);
+    if (reads) return refusal;
+    // The fed text is judged before the feeders' own words: machineScript() counts any
+    // word with a brace, so it refuses every `{ ...; } | sh`, and a refusal of the text
+    // itself names the real reason.
     for (const text of fedTexts(words, feeders)) {
         const r = checkCommand(text, Object.create(state));
         if (r) return r;
     }
-    return null;
+    return feeders.some(segmentReadsScript) ? refusal : null;
 }
 
 // ---------------------------------------------------------------------------

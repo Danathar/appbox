@@ -255,8 +255,10 @@ features is blocked.
   `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
   wrapper, and the shell behind another program (`setarch x86_64 sh`,
   `distrobox enter apps -- bash`). Harmless text passes, and so does text for a
-  shell that has a script of its own. More than 65536 printed characters are
-  refused unread.
+  shell that has a script of its own. The exception is a `{ ...; }` group piped
+  into a shell: it is refused whatever it prints, because a brace could build
+  the name of a machine script. More than 65536 printed characters are refused
+  unread.
 - **Unlisted program:** a checked command run behind a program the guard does
   not list is still checked, so `setarch x86_64 git diff --no-index
   /dev/null .env` is refused.
