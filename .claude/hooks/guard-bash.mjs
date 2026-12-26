@@ -2903,7 +2903,7 @@ export function checkCommand(command, outer = {}) {
     // `( cd DIR && ... )` subshell is not followed as a scope. Fail closed.
     const segments = tokenize(command);
     // A redirection on the eval that runs this text applies to every command in it.
-    if (outer.carriedRedirects) for (const words of segments) attachRedirects(words, outer.carriedRedirects);
+    if (outer.carriedRedirects) attachRedirects(segments, outer.carriedRedirects);
     // The functions the line defines (also inside eval text, which runs in this
     // shell) and every segment a call of one may run, kept on the state so an
     // eval's text and a substitution see the ones around them.
@@ -2957,10 +2957,38 @@ export function checkCommand(command, outer = {}) {
     return null;
 }
 
-/** Add the stdin file and output targets of `from` to the segment `words`. */
-function attachRedirects(words, from) {
-    if (from.stdinFrom !== undefined && words.stdinFrom === undefined) words.stdinFrom = from.stdinFrom;
-    if (from.outs?.length) words.outs = [...(words.outs ?? []), ...from.outs];
+// The most redirection targets attachRedirects() or spreadGroupRedirects()
+// copies in one call. Each copy is kept, so a line with thousands of distinct
+// targets would run out of memory inside the time budget, and a crashed hook
+// does not block.
+const MAX_SPREAD = 1_000_000;
+
+/** A function that joins two target lists, and refuses once its copies pass MAX_SPREAD. */
+function targetJoiner() {
+    let copied = 0;
+    return (first, rest) => {
+        copied += first.length + rest.length;
+        if (copied > MAX_SPREAD) {
+            throw new OverBudget(
+                'Blocked: this command redirects too many commands to check. ' +
+                    'Put the commands in a script file, or run them as commands of their own.'
+            );
+        }
+        return [...first, ...rest];
+    };
+}
+
+/**
+ * Add the stdin file and output targets of `from` to every segment in
+ * `segments`. Segments with no target of their own share the list of `from`.
+ */
+function attachRedirects(segments, from) {
+    const joined = targetJoiner();
+    for (const words of segments) {
+        spend();
+        if (from.stdinFrom !== undefined && words.stdinFrom === undefined) words.stdinFrom = from.stdinFrom;
+        if (from.outs?.length) words.outs = words.outs?.length ? joined(words.outs, from.outs) : from.outs;
+    }
 }
 
 // A shell function's name: `f() { ...; }` (also `f () ...`) and `function f ...`.
@@ -3036,9 +3064,8 @@ function checkFunctionCallRedirect(call, state) {
     if (name === undefined || !state.functions?.has(name)) return null;
     if (call.stdinFrom === undefined && !(call.outs ?? []).length) return null;
     for (const body of state.knownSegments ?? []) {
-        spend();
         const copy = Object.assign(carryInput(body, body.slice()), { outs: body.outs ?? [] });
-        attachRedirects(copy, call);
+        attachRedirects([copy], call);
         const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true }));
         if (r) {
             return {
@@ -3057,11 +3084,6 @@ function checkFunctionCallRedirect(call, state) {
 // no word, so a redirection after it sits on a segment with no words.
 const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
 
-// The most redirection targets spreadGroupRedirects() copies for one line. Each
-// copy is kept, so a line with thousands of distinct targets would run out of
-// memory inside the time budget, and a crashed hook does not block.
-const MAX_SPREAD = 1_000_000;
-
 /**
  * A redirection written after a group closer (`{ git log --stdin; } <.env`,
  * `( git diff HEAD ) >.env`, `done >.env`, `coproc { ...; } <.env`) applies to
@@ -3077,17 +3099,7 @@ function spreadGroupRedirects(segments) {
     const seen = new Set();
     let later = [];
     let laterStdin;
-    let copied = 0;
-    const joined = (first, rest) => {
-        copied += first.length + rest.length;
-        if (copied > MAX_SPREAD) {
-            throw new OverBudget(
-                'Blocked: this command redirects too many command groups to check. ' +
-                    'Put the commands in a script file, or run them as commands of their own.'
-            );
-        }
-        return [...first, ...rest];
-    };
+    const joined = targetJoiner();
     for (let at = segments.length - 1; at >= 0; at--) {
         spend();
         const words = segments[at];

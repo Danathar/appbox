@@ -2197,6 +2197,24 @@ test('every group redirection reaches the commands before it', () => {
     assert.match(checkCommand('{ { git log -1; } >.env; } >out.txt')?.reason ?? '', /\.env/);
 });
 
+test('too many copies of the targets on an eval are refused before they fill memory', () => {
+    const targets = Array.from({ length: 1000 }, (_, i) => ` >f${i}`).join('');
+    assert.throws(() => checkCommand(`eval '${'true >a;'.repeat(1001)}'${targets}`), OverBudget);
+});
+
+// Copying the targets onto each command needs far more than this heap, and a
+// hook that runs out of memory does not exit 2, so the command would run.
+test('commands in eval text share the eval targets instead of copying them', () => {
+    const command = `eval '${'true;'.repeat(10000)}'${' >a'.repeat(10000)}`;
+    const r = spawnSync(process.execPath, ['--max-old-space-size=256', HOOK], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+        encoding: 'utf8',
+        timeout: 20000,
+        env: BASE_ENV,
+    });
+    assert.equal(r.status, 0, r.stderr);
+});
+
 // --- The owner switch (APPBOX_OWNER_SESSION=1 in Claude Code's own environment) ---
 
 // The machine-setup commands docs/install.md runs in an owner session.
