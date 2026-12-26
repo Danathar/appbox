@@ -417,9 +417,14 @@ function scriptOperand(words, operand = true) {
     return null;
 }
 
-/** True if a tokenized segment names a machine script as an argument or reads one with `<`. */
+/**
+ * True if a tokenized segment names a machine script as an argument or reads one with `<`.
+ * Reserved words in front of the command are skipped: the `{` or `}` of a group
+ * (`{ echo x; } | sh`) is not a file name with a brace group in it.
+ */
 function segmentReadsScript(seg) {
-    return seg.some((a) => machineScript(a, true)) || (seg.stdinFrom !== undefined && machineScript(seg.stdinFrom, true));
+    const at = seg.findIndex((a) => !KEYWORDS.has(a));
+    return (at !== -1 && seg.slice(at).some((a) => machineScript(a, true))) || (seg.stdinFrom !== undefined && machineScript(seg.stdinFrom, true));
 }
 
 /** True if a command line (a substitution body) reads or names a machine script. */
