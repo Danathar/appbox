@@ -26,7 +26,8 @@ name: Nightly compliance
 #               canonical copy in Danathar/dns-failover, and of the shared
 #               guard files (.claude/hooks/shell-reader.mjs, tests/fixtures/
 #               gate-refusal-corpus.json) with Danathar/akmods and
-#               Danathar/atomic-image-builder.
+#               Danathar/atomic-image-builder. The corpus may instead match any
+#               version committed there in the last 7 days.
 #
 # The image job reads its tunables (staleness threshold, registry retries)
 # from .github/auto-qa-tuning.json and records what it measured as `auto-qa`
@@ -263,7 +264,10 @@ jobs:
           recent() { # args: file, repository, hash; true when that repository committed that version in the last 7 days
             local since shas sha version
             since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
-            shas=$(gh api "repos/$2/commits?path=$1&since=$since&per_page=100" --jq '.[].sha') || return 1
+            shas=$(gh api "repos/$2/commits?path=$1&since=$since&per_page=100" --jq '.[].sha') || {
+              echo "::warning::could not list the recent versions of $1 in $2, so the copy was compared with main only."
+              return 1
+            }
             for sha in $shas; do
               version=$(gh api "repos/$2/contents/$1?ref=$sha" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
               [ "$version" != "$3" ] || return 0
