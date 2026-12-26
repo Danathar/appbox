@@ -266,8 +266,12 @@
 // && || ; | & newlines, subshells and command substitutions, resolves quotes,
 // and looks through wrappers (env, timeout, xargs, nohup, exec, flock, watch,
 // ...) to the command they run. Shell -c strings, eval, watch, flock -c and
-// `find -exec` are checked recursively. A command name spelled with braces or
-// wildcards (`{git,}`, `/usr/bin/g?t`) is read the way the shell reads it.
+// `find -exec` are checked recursively. So is the text the line itself feeds a
+// shell that reads its program from stdin: what `echo` or `printf` pipes into
+// it (printf's format string included), a here-string and a here-document.
+// Any other quoted here-document body is data. A command name spelled with
+// braces or wildcards (`{git,}`, `/usr/bin/g?t`) is read the way the shell
+// reads it.
 // Quoted text handed to echo/printf/grep is data. Behind any other program,
 // each later word that names a command checked here is checked from there on,
 // so `setarch x86_64 distrobox rm apps` is caught; a side effect is that a
@@ -280,6 +284,7 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
+    ANSI_C_ESCAPES,
     ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, changesDirectory, CHDIR, closeParen, COMMAND_STRING_SEPARATORS, commandNameReader,
     commandStrings, EXEC_GIT_CONFIG,
     expandWrapperOptions, extractSubstitutions, FIND_EXEC, fishScripts, firstWord, GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK,
@@ -1618,7 +1623,7 @@ const isAppboxImage = (a) => /(^|\/)danathar\/appbox(:|@|$)/i.test(a) || /^appbo
 const isBuilt = (a) => /[$`]/.test(a) || a === '{}';
 
 /** `distrobox SUB ...` or `distrobox-SUB ...`. */
-function checkDistrobox(cmd, args, state) {
+function checkDistrobox(cmd, args, state, words) {
     let sub;
     let rest;
     if (cmd === 'distrobox') {
@@ -1648,11 +1653,11 @@ function checkDistrobox(cmd, args, state) {
         }
         return null;
     }
-    if (sub === 'enter') return checkBoxCommand('distrobox enter', rest, state, ['-n', '--name', '-a', '--additional-flags'], ['--', '-e', '--exec']);
+    if (sub === 'enter') return checkBoxCommand('distrobox enter', rest, words, state, ['-n', '--name', '-a', '--additional-flags'], ['--', '-e', '--exec']);
     if (sub === 'host-exec') {
         const at = rest.findIndex((a) => !a.startsWith('-'));
         if (at === -1) return block('Blocked: `distrobox-host-exec` with no command starts a shell on the host; name the command to run.');
-        return checkSegment(rest.slice(at), Object.create(state));
+        return checkSegment(carryInput(words, rest.slice(at)), Object.create(state));
     }
     return null;
 }
@@ -1661,9 +1666,10 @@ function checkDistrobox(cmd, args, state) {
  * A command run inside a box (`distrobox enter BOX -- CMD`, `toolbox run CMD`):
  * the words after one of `markers` (or, with no marker, after the box name when
  * `bareCommand`) are checked like a command of their own. No command at all is
- * an interactive shell that nobody sees, and is refused.
+ * an interactive shell that nobody sees, and is refused. The command reads the
+ * stdin of the segment `words`.
  */
-function checkBoxCommand(what, rest, state, valueOpts, markers, bareCommand = false) {
+function checkBoxCommand(what, rest, words, state, valueOpts, markers, bareCommand = false) {
     let inner = null;
     let positional = 0;
     for (let i = 0; i < rest.length; i++) {
@@ -1686,14 +1692,14 @@ function checkBoxCommand(what, rest, state, valueOpts, markers, bareCommand = fa
     if (!inner || !inner.length) {
         return block(`Blocked: \`${what}\` with no command opens an interactive shell; name the command (\`${what} ${BOX} -- CMD\`).`);
     }
-    return checkSegment(inner, Object.create(state));
+    return checkSegment(carryInput(words, inner), Object.create(state));
 }
 
-function checkToolbox(args, state) {
+function checkToolbox(args, state, words) {
     const at = args.findIndex((a) => !a.startsWith('-'));
     const sub = at === -1 ? undefined : args[at];
     if (sub === 'rm' || sub === 'rmi') return block(`Blocked: \`toolbox ${sub}\` deletes the user's containers or images.`);
-    if (sub === 'run') return checkBoxCommand('toolbox run', args.slice(at + 1), state, ['-c', '--container', '-d', '--distro', '-r', '--release'], ['--'], true);
+    if (sub === 'run') return checkBoxCommand('toolbox run', args.slice(at + 1), words, state, ['-c', '--container', '-d', '--distro', '-r', '--release'], ['--'], true);
     if (sub === 'enter') return block('Blocked: `toolbox enter` opens an interactive shell; use `toolbox run CMD`.');
     return null;
 }
@@ -1702,7 +1708,7 @@ function checkToolbox(args, state) {
 const ENGINE_VALUE_OPTS = ['--root', '--runroot', '--storage-driver', '--url', '--connection', '-c', '--log-level', '--cgroup-manager', '--tmpdir', '--context', '-H', '--host', '--config'];
 const ENGINE_GROUPS = new Set(['container', 'image', 'system', 'volume', 'pod', 'network', 'builder', 'manifest']);
 
-function checkEngine(cmd, args, state) {
+function checkEngine(cmd, args, state, words) {
     let i = 0;
     while (i < args.length && args[i].startsWith('-')) i += ENGINE_VALUE_OPTS.includes(args[i]) ? 2 : 1;
     let group = null;
@@ -1745,7 +1751,7 @@ function checkEngine(cmd, args, state) {
         const valueOpts = ['-e', '--env', '-u', '--user', '-w', '--workdir', '--env-file', '--detach-keys', '--preserve-fds'];
         let k = 0;
         while (k < rest.length && rest[k].startsWith('-')) k += valueOpts.includes(rest[k]) ? 2 : 1;
-        if (isBoxName(rest[k] ?? '') && rest.length > k + 1) return checkSegment(rest.slice(k + 1), Object.create(state));
+        if (isBoxName(rest[k] ?? '') && rest.length > k + 1) return checkSegment(carryInput(words, rest.slice(k + 1)), Object.create(state));
     }
     return null;
 }
@@ -1916,8 +1922,9 @@ const FILE_OPERAND_PROGRAMS = new Set([
  * for a checked command it would run, or null. Each later word naming a
  * checked command is checked from there to the end of the segment, and each
  * command string a word carries is checked as a command line of its own.
+ * `input` is the segment whose stdin the program, and so the command behind it, reads.
  */
-function checkUnlistedProgram(w, inlineEnv, state, stdinFrom) {
+function checkUnlistedProgram(w, inlineEnv, state, input) {
     const cmd = basename(w[0]);
     if (ARGUMENT_ONLY_PROGRAMS.has(w[0])) return null;
     // A machine script named behind this program is read as the command it runs
@@ -1928,6 +1935,10 @@ function checkUnlistedProgram(w, inlineEnv, state, stdinFrom) {
     // or a word, and a program would look it up on PATH, where the scripts are not.
     const namesScript = (word) => readsScripts && word.includes('/') && ![null, 'unknown'].includes(machineScript(word));
     const env = Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`);
+    // The program's stdin is the inner command's stdin (`setarch x86_64 cat < .env`).
+    // A program that only reads files runs no shell, so text piped to it stays data
+    // (`shellcheck -s bash - <<'EOF'`, `gh issue create --label bash --body-file -`).
+    const passedOn = readsScripts ? input : { stdinFrom: input.stdinFrom };
     let checked = 0;
     for (let n = 1; n < w.length; n++) {
         spend();
@@ -1938,8 +1949,7 @@ function checkUnlistedProgram(w, inlineEnv, state, stdinFrom) {
             }
             let start = n;
             while (start > 1 && isAssignment(w[start - 1])) start--;
-            // The program's stdin is the inner command's stdin (`setarch x86_64 cat < .env`).
-            refusal = checkSegment(Object.assign([...env, ...w.slice(start)], { stdinFrom }), Object.create(state));
+            refusal = checkSegment(carryInput(passedOn, [...env, ...w.slice(start)]), Object.create(state));
         }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
@@ -1985,8 +1995,10 @@ function checkFindExec(args, state) {
     return null;
 }
 
-/** Shell options that take the next word as their value (`bash -o pipefail script`). */
-const SHELL_VALUE_OPTS = ['-o', '+o', '-O', '+O', '--rcfile', '--init-file'];
+/** Shell options that take the next word as their value (`bash -o pipefail script`, `bash -euo pipefail script`). */
+const SHELL_VALUE_OPTS = /^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/;
+/** The same with the `o` anywhere in the cluster (`bash -oc pipefail '...'`). `-norc` is a long option. */
+const SHELL_PACKED_VALUE_OPTS = /^(?:[-+](?!norc$)[a-zA-Z]*[oO][a-zA-Z]*|--rcfile|--init-file)$/;
 
 /**
  * A shell's own options and its first operand, read as the shell reads them:
@@ -1995,7 +2007,7 @@ const SHELL_VALUE_OPTS = ['-o', '+o', '-O', '+O', '--rcfile', '--init-file'];
  * positional parameters), never the shell's options, so `bash host/install -n`
  * runs host/install with $1=-n.
  */
-function shellInvocation(args) {
+function shellInvocation(args, valueOpts = SHELL_VALUE_OPTS) {
     const options = [];
     let at = -1;
     for (let k = 0; k < args.length; k++) {
@@ -2004,7 +2016,7 @@ function shellInvocation(args) {
             at = k + 1 < args.length ? k + 1 : -1;
             break;
         }
-        if (SHELL_VALUE_OPTS.includes(a)) {
+        if (valueOpts.test(a)) {
             options.push(a, args[k + 1] ?? '');
             k++;
         } else if (/^[-+]./.test(a)) {
@@ -2018,7 +2030,7 @@ function shellInvocation(args) {
 }
 
 function checkShell(cmd, args, words, state) {
-    const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
+    const { stdinFrom, hereString } = words;
     if (cmd === 'fish') {
         for (const script of fishScripts(args)) {
             const r = checkCommand(script, Object.create(state));
@@ -2056,7 +2068,12 @@ function checkShell(cmd, args, words, state) {
         if (/^\$\([\s\S]*\)$|^`[\s\S]*`$/.test(script.trim()) && extractSubstitutions(script).some(readsScript)) {
             return block(`Blocked: \`${cmd} -c\` runs the text of a machine script. ${SCRIPT_WHY.updater}`);
         }
-        return checkCommand(script, Object.create(state));
+        // With the `o` earlier in a cluster the command string is a later word. Both are
+        // checked, so this can only refuse more.
+        const later = shellInvocation(args, SHELL_PACKED_VALUE_OPTS).at;
+        const r = checkCommand(script, Object.create(state));
+        if (r || later === -1 || later === at) return r;
+        return checkCommand(args[later], Object.create(state));
     }
     if (syntaxOnly) return null;
     if (cmd === 'fish' && fishScripts(args).length) return null;
@@ -2065,29 +2082,271 @@ function checkShell(cmd, args, words, state) {
         const kind = machineScript(args[at], true);
         const refusal = kind ? checkScriptRun(kind, args.slice(at + 1), `\`${cmd} ${args[at]}\``) : null;
         // `bash host/appbox-update --show-config` and `bash /usr/bin/bats` import the functions too.
-        return refusal ?? (kind || basename(args[at]) === 'bats' ? allexportFunctionRefusal(state, args[at]) : null);
+        const r = refusal ?? (kind || basename(args[at]) === 'bats' ? allexportFunctionRefusal(state, args[at]) : null);
+        // With -s the operands are $1..., and /dev/stdin is stdin by name: the program still comes from stdin.
+        if (r || !(STDIN_FILES.has(args[at]) || options.some((a) => /^-[a-zA-Z]*s/.test(a)))) return r;
     }
-    // No operand: the shell runs what reaches its stdin.
-    const feeders = [];
-    for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
+    // No script operand: the shell runs what reaches its stdin.
+    const feeders = pipeFeeders(words);
     const reads =
         (hereString !== undefined && extractSubstitutions(hereString).some(readsScript)) ||
-        (stdinFrom !== undefined && machineScript(stdinFrom, true)) ||
-        feeders.some(segmentReadsScript);
-    if (reads) return block(`Blocked: \`${cmd}\` reading a machine script on stdin runs it. ${SCRIPT_WHY.updater}`);
-    const literal = (f) => {
-        const name = basename(f[0] ?? '');
-        if (name !== 'echo' && name !== 'printf') return undefined;
-        const rest = f.slice(1).filter((a) => !a.startsWith('-'));
-        if (name === 'printf') rest.shift();
-        return rest.join(' ');
-    };
-    for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, literal(f)])]) {
-        if (text === undefined) continue;
+        (stdinFrom !== undefined && machineScript(stdinFrom, true));
+    const refusal = block(`Blocked: \`${cmd}\` reading a machine script on stdin runs it. ${SCRIPT_WHY.updater}`);
+    if (reads) return refusal;
+    // The fed text is judged before the feeders' own words: machineScript() counts any
+    // word with a brace, so it refuses every `{ ...; } | sh`, and a refusal of the text
+    // itself names the real reason.
+    for (const text of fedTexts(words, feeders)) {
         const r = checkCommand(text, Object.create(state));
         if (r) return r;
     }
-    return null;
+    return feeders.some(segmentReadsScript) ? refusal : null;
+}
+
+// ---------------------------------------------------------------------------
+// Text fed to a shell on stdin (Danathar/atomic-image-builder#1128)
+// ---------------------------------------------------------------------------
+
+// The most text `echo` and `printf` may print into one shell. A printf format
+// repeats for the remaining arguments, so a short command can print more than
+// Node can hold, and a hook that dies lets the command run.
+const MAX_PRINTED = 65536;
+
+// A script operand that is stdin under another name.
+const STDIN_FILES = new Set(['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
+
+/** Give the segment `to` the stdin of `from`: a program in front of a shell (`setarch x86_64 sh`) hands it on. */
+function carryInput(from, to) {
+    const { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody } = from;
+    return Object.assign(to, { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody });
+}
+
+/**
+ * The index in `w`, whose first word is the wrapper `cmd`, of the command it runs, or -1.
+ * wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
+ * `command -p printf -v HOME 1` looks like a lookup. Only command's own leading
+ * options decide; its target is the first word after them.
+ */
+function wrappedIndex(cmd, w) {
+    const idx = wrapperTarget(w);
+    if (cmd !== 'command' || idx !== -1) return idx;
+    let k = 1;
+    while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
+    if (w[k] === '--') k++;
+    else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) return -1; // `command -v NAME` is a lookup
+    return k < w.length ? k : -1;
+}
+
+/**
+ * A segment without the assignments, reserved words and wrappers in front of
+ * its command: `{ FOO=1 command echo x` is read as `echo x`.
+ */
+function barePrinter(words) {
+    let w = words.slice();
+    for (;;) {
+        spend();
+        while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'coproc')) w.shift();
+        const cmd = basename(w[0] ?? '');
+        if (!WRAPPERS.has(cmd)) return w;
+        w = expandWrapperOptions(cmd, w);
+        const idx = wrappedIndex(cmd, w);
+        if (idx === -1) return [];
+        w = w.slice(idx);
+    }
+}
+
+// A `)`, any redirections of the subshell, then a pipe (not `||`). The target is
+// taken whole (lookahead and \1): if it could give digits back to the next \d*,
+// `)>11>11...` with no pipe would backtrack exponentially, past any spend().
+const PIPED_PAREN = /\)(?:\s*\d*(?:>&|&>|>>?|<)\s*(?=([^\s|;&()<>]+))\1)*\s*\|(?!\|)/;
+
+/** Note on each segment what pipeFeeders() needs to know about its line. */
+function markPipedGroups(command, segments) {
+    const subshellPiped = PIPED_PAREN.test(command.replace(/\\\n/g, ''));
+    segments.forEach((words, at) => {
+        if (words.every((w) => GROUP_CLOSERS.has(w))) Object.assign(words, { line: segments, at });
+        if (subshellPiped) words.subshellLine = segments;
+    });
+}
+
+/**
+ * The segments whose output the shell segment `words` may read through a pipe.
+ * When one of them closes a group (`{ ...; }`, `if ...; fi`, `done`), every
+ * earlier segment in the line is one too: where the group began is not tracked,
+ * as in spreadGroupRedirects(). The reader records no pipe after a `)`, so in a
+ * line that pipes a subshell every segment is one.
+ */
+function pipeFeeders({ pipedFrom, subshellLine }) {
+    const feeders = new Set(subshellLine);
+    let groupEnd = 0;
+    let line;
+    for (let p = pipedFrom; p; p = p.pipedFrom) {
+        spend();
+        feeders.add(p);
+        if (p.line && p.at > groupEnd) ({ line, at: groupEnd } = p);
+    }
+    for (let k = 0; k < groupEnd; k++) feeders.add(line[k]);
+    return [...feeders];
+}
+
+function tooMuchPrinted() {
+    return new OverBudget(
+        `Blocked: this command prints more than ${MAX_PRINTED} characters into a shell, too much to check. ` +
+            'Put the commands in a script file, or run them as commands of their own.'
+    );
+}
+
+// A backslash escape: `\xHH`, `\uHHHH`, `\UHHHHHHHH`, octal, or one character.
+// printf's format writes octal as `\NNN`, `echo -e` as `\0NNN`, and `%b` takes both.
+const FORMAT_ESCAPE = String.raw`\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3}|[\s\S])`;
+const ECHO_ESCAPES = /\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|0[0-7]{0,3}|[\s\S])/g;
+const PERCENT_B_ESCAPES = /\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|0[0-7]{0,3}|[1-7][0-7]{0,2}|[\s\S])/g;
+// An escape or a conversion, read in one pass: a `%` that an escape prints starts no conversion.
+const FORMAT_PARTS = new RegExp(`${FORMAT_ESCAPE}|%(?:%|([-+ #0-9.*]*)([a-zA-Z]))`, 'g');
+
+/** What the escape `\` + `body` prints. A NUL prints nothing here, as the shell reading it drops it. */
+function decodeEscape(body) {
+    const numeric = /^(?:[xuU].|[0-7])/.test(body);
+    if (!numeric) return ANSI_C_ESCAPES[body] ?? `\\${body}`;
+    const hex = /^[xuU]/.test(body);
+    const code = hex ? parseInt(body.slice(1), 16) : parseInt(body, 8) & 0xff;
+    if (code > 0x10ffff) return `\\${body}`;
+    return code ? String.fromCodePoint(code) : '';
+}
+
+/**
+ * `text` as `echo -e` or `%b` prints it. `stopped` is true after `\c`, which
+ * ends all output: `text` ends there, and `whole` keeps the words after it, to
+ * be read on their own so that cutting them refuses no less.
+ */
+function decodeEscapes(text, pattern) {
+    let end = -1;
+    let grown = 0;
+    const whole = text.replace(pattern, (all, body, at) => {
+        let out = '';
+        if (end === -1) {
+            if (body === 'c') end = at + grown;
+            // bash keeps the backslash of \" \' and \? here, unlike in $'...' and a printf format
+            else out = /['"?]/.test(body) ? all : decodeEscape(body);
+        }
+        grown += out.length - all.length;
+        return out;
+    });
+    const stopped = end !== -1;
+    return { text: stopped ? whole.slice(0, end) : whole, whole, stopped };
+}
+
+/**
+ * What `printf FORMAT ARGS...` prints, closely enough to read the commands in
+ * it: each conversion prints its argument as written, and the format repeats
+ * while arguments remain, as the shell does it.
+ */
+function printfOutput(format, args) {
+    let used = 0;
+    let printed = '';
+    let before;
+    let end = -1; // where a `%b` that met `\c` ended all output
+    do {
+        spend();
+        before = used;
+        const start = printed.length;
+        let grown = 0;
+        printed += format.replace(FORMAT_PARTS, (all, escape, flags, type, at) => {
+            let out = '';
+            // after the end the conversions print nothing; the literal text stays in `whole`
+            if (end === -1 && escape !== undefined) {
+                out = decodeEscape(escape);
+            } else if (end === -1 && all === '%%') {
+                out = '%';
+            } else if (end === -1) {
+                used += flags.split('*').length - 1; // each `*` takes an argument as a width
+                out = args[used++] ?? '';
+                if (type === 'b') {
+                    const decoded = decodeEscapes(out, PERCENT_B_ESCAPES);
+                    if (decoded.stopped) end = start + at + grown + decoded.text.length;
+                    out = decoded.whole;
+                }
+            }
+            grown += out.length - all.length;
+            return out;
+        });
+        if (printed.length > MAX_PRINTED) throw tooMuchPrinted();
+    } while (end === -1 && used > before && used < args.length);
+    return { text: end === -1 ? printed : printed.slice(0, end), whole: printed };
+}
+
+/**
+ * What an `echo` or `printf` segment prints, as `{ text, whole, end, operands }`,
+ * or null for any other command. `whole` is `text` with what `\c` cut off.
+ * `end` is the newline `echo` prints after `text`, empty with -n or after `\c`;
+ * printf's `text` already holds all it prints.
+ * `echo` keeps every word after its own leading -n/-e/-E, since a later one is
+ * an option of the printed command. `operands` is printf's arguments without
+ * the format, read on their own as well, so a format that would hide them
+ * (`'# %s'`) refuses no less.
+ */
+function printedBy(segment) {
+    const [name = '', ...rest] = barePrinter(segment);
+    if (basename(name) === 'echo') {
+        let escapes = false;
+        let newline = true;
+        while (/^-[neE]+$/.test(rest[0] ?? '')) {
+            const option = rest.shift();
+            // the last of -e and -E wins
+            escapes = /e[^E]*$/.test(option) || (escapes && !option.includes('E'));
+            newline &&= !option.includes('n');
+        }
+        const joined = rest.join(' ');
+        const { text, whole, stopped } = escapes
+            ? decodeEscapes(joined, ECHO_ESCAPES)
+            : { text: joined, whole: joined, stopped: false };
+        return { text, whole, end: newline && !stopped ? '\n' : '' };
+    }
+    if (basename(name) !== 'printf') return null;
+    if (rest[0] === '--') rest.shift();
+    // `printf -v NAME FORMAT` prints nothing, but it is read as though it did: that can only refuse more.
+    if (rest[0] === '-v') rest.splice(0, 2);
+    const [format = '', ...args] = rest;
+    return { ...printfOutput(format, args), end: '', operands: args.filter((a) => !a.startsWith('-')).join(' ') };
+}
+
+/**
+ * The texts the command line feeds a shell that reads its program from stdin:
+ * its own here-document and here-string, those of the commands piped into it
+ * (`cat <<'EOF' | bash`), and what `echo` and `printf` print into it. The shell
+ * reads them one after another, so with several the whole is also read, both
+ * a text to a line (`{ echo 'cd /tmp'; echo 'git diff -- x .env'; } | sh`) and
+ * exactly as printed, where `echo -n` or `printf` leaves a line unfinished for
+ * the next to complete. A segment that does not feed the shell may be among
+ * them, so the exact text is also read from after each unfinished line.
+ */
+function fedTexts(words, feeders) {
+    const program = [];
+    const exact = [];
+    const alone = [];
+    let printedLength = 0;
+    for (const segment of new Set([words, ...feeders])) {
+        spend();
+        const printed = printedBy(segment);
+        printedLength += printed?.whole.length ?? 0;
+        if (printedLength > MAX_PRINTED) throw tooMuchPrinted();
+        const { heredocBody, hereString } = segment;
+        for (const [text, end] of [[heredocBody, ''], [hereString, '\n'], [printed?.text, printed?.end]]) {
+            if (text === undefined) continue;
+            program.push(text);
+            exact.push(text + end);
+        }
+        if (printed?.operands) alone.push(printed.operands);
+        if (printed && printed.whole !== printed.text) alone.push(printed.whole);
+    }
+    if (program.length > 1) {
+        alone.push(program.join('\n'));
+        for (let i = 0; i < exact.length; i++) {
+            spend();
+            if (i === 0 || !exact[i - 1].endsWith('\n')) alone.push(exact.slice(i).join(''));
+        }
+    }
+    return [...program, ...alone];
 }
 
 /** The words bash's brace expansion makes of a command word, when they name a checked command (`{git,}`). */
@@ -2189,8 +2448,7 @@ function checkSegment(words, state) {
         if (built?.globs) {
             for (const name of built.globs) {
                 const again = [...Object.entries(inlineEnv).map(([k, v]) => `${k}=${v}`), name, ...w.slice(1)];
-                const { pipedFrom, stdinFrom: from, hereString, heredocBody, outs } = words;
-                const r = checkSegment(Object.assign(again, { pipedFrom, stdinFrom: from, hereString, heredocBody, outs }), state);
+                const r = checkSegment(Object.assign(carryInput(words, again), { outs: words.outs }), state);
                 if (r) return { ...r, reason: `The shell can read the command name \`${w[0]}\` as \`${name}\`. ${r.reason}` };
             }
         }
@@ -2275,7 +2533,7 @@ function checkSegment(words, state) {
                 const head = tokenize(script).flat();
                 // env reads the string's words as its own options, settings and command
                 // (`env -S '-i git log'`), so check them with env in front.
-                return checkSegment(['env', ...head, ...w.slice(rest)], state);
+                return checkSegment(carryInput(words, ['env', ...head, ...w.slice(rest)]), state);
             }
         }
         // bash's `exec -c` clears the environment just as `env -i` does.
@@ -2290,17 +2548,7 @@ function checkSegment(words, state) {
                 else if (w[k] === '-c') state = Object.assign(Object.create(state), { envCleared: true });
             }
         }
-        // wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
-        // `command -p printf -v HOME 1` looks like a lookup. Only command's own leading
-        // options decide; its target is the first word after them.
-        let idx = wrapperTarget(w);
-        if (cmd === 'command' && idx === -1) {
-            let k = 1;
-            while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
-            if (w[k] === '--') k++;
-            else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) k = w.length; // `command -v NAME` is a lookup
-            if (k < w.length) idx = k;
-        }
+        const idx = wrappedIndex(cmd, w);
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) {
             if (isAssignment(x)) {
                 const eq = x.indexOf('=');
@@ -2600,10 +2848,10 @@ function checkSegment(words, state) {
         const r = action === undefined ? null : checkCommand(action, Object.create(state));
         if (r) return r;
     }
-    if (DISTROBOX_NAMES.has(cmd)) return checkDistrobox(cmd, args, state);
-    if (cmd === 'toolbox') return checkToolbox(args, state);
+    if (DISTROBOX_NAMES.has(cmd)) return checkDistrobox(cmd, args, state, words);
+    if (cmd === 'toolbox') return checkToolbox(args, state, words);
     // xargs appends the targets at run time (`podman ps -aq | xargs podman rm`); stand one in that the hook cannot see.
-    if (ENGINES.has(cmd)) return checkEngine(cmd, xargsFed ? [...args, '$(xargs)'] : args, state);
+    if (ENGINES.has(cmd)) return checkEngine(cmd, xargsFed ? [...args, '$(xargs)'] : args, state, words);
     if (cmd === 'systemctl') return checkSystemctl(args);
     if (cmd === 'rpm-ostree' || cmd === 'bootc') return checkImageTool(cmd, args);
     if (APT.has(cmd)) return checkApt(cmd, args);
@@ -2627,14 +2875,14 @@ function checkSegment(words, state) {
             if (r) return r;
         }
         const at = args.findIndex((a) => machineScript(a) || LOOKTHROUGH.has(basename(a)) || READERS.has(basename(a)));
-        const r = at === -1 ? null : checkSegment(args.slice(at), outside);
+        const r = at === -1 ? null : checkSegment(carryInput(words, args.slice(at)), outside);
         // The first match can be an option value (`--description cat git diff`),
         // and the command can sit in a quoted string (`script -qc 'git diff'`):
         // every later word is read too, as behind a program this hook does not list.
-        return r ?? checkUnlistedProgram(w, inlineEnv, outside, stdinFrom);
+        return r ?? checkUnlistedProgram(w, inlineEnv, outside, words);
     }
     if (READERS.has(cmd)) return null;
-    return checkUnlistedProgram(w, inlineEnv, state, stdinFrom);
+    return checkUnlistedProgram(w, inlineEnv, state, words);
 }
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
@@ -2695,6 +2943,7 @@ export function checkCommand(command, outer = {}) {
         if (r) return r;
     }
     spreadGroupRedirects(segments);
+    markPipedGroups(command, segments);
     if (!state.rechecking) {
         for (const words of segments) {
             const r = checkFunctionCallRedirect(words, state);
@@ -2788,13 +3037,7 @@ function checkFunctionCallRedirect(call, state) {
     if (call.stdinFrom === undefined && !(call.outs ?? []).length) return null;
     for (const body of state.knownSegments ?? []) {
         spend();
-        const copy = Object.assign(body.slice(), {
-            stdinFrom: body.stdinFrom,
-            hereString: body.hereString,
-            heredocBody: body.heredocBody,
-            pipedFrom: body.pipedFrom,
-            outs: body.outs ?? [],
-        });
+        const copy = Object.assign(carryInput(body, body.slice()), { outs: body.outs ?? [] });
         attachRedirects(copy, call);
         const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true }));
         if (r) {

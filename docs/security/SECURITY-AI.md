@@ -247,6 +247,19 @@ features is blocked.
   here-document, even one such as `<<'EOF'` whose body holds a stray
   apostrophe, or sits in a substitution inside an unquoted body, such as
   `$(git log --output=x)`.
+- **Text fed to a shell:** a shell with no script and no `-c` runs what it
+  reads on stdin, so the text the command line itself puts there is checked as
+  if it were typed: what `echo` or `printf` prints into it
+  (`printf 'git log --output=x\n' | sh`), printf's format string and numeric
+  escapes included, with texts that have no line ending joined as printed, a
+  here-string (`bash <<< '...'`) and a here-document (`bash <<'EOF'`, or
+  `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
+  wrapper, and the shell behind another program (`setarch x86_64 sh`,
+  `distrobox enter apps -- bash`). Harmless text passes, and so does text for a
+  shell that has a script of its own. The exception is a `{ ...; }` group piped
+  into a shell: it is refused whatever it prints, because a brace could build
+  the name of a machine script. More than 65536 printed characters are refused
+  unread.
 - **Unlisted program:** a checked command run behind a program the guard does
   not list is still checked, so `setarch x86_64 git diff --no-index
   /dev/null .env` is refused.
@@ -262,7 +275,10 @@ features is blocked.
 
 The shared refusal tests record known gaps: ordinary brace expansion of
 operands is not refused, and a write by redirection is refused for a git
-command, not for every program. The hook is a mistake-catching aid, not a sandbox; follow the
+command, not for every program. Text that reaches a shell another way is not
+read either: from a file or another program's output, through
+`source /dev/stdin` or `bash <(echo ...)`, or piped into a group
+(`echo '...' | { true; bash; }`). The hook is a mistake-catching aid, not a sandbox; follow the
 agent rules even when a command passes it.
 
 ## 2. Secrets
