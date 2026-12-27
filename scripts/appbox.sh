@@ -68,6 +68,12 @@ install -D -m 0755 "${here}/appbox-make-launchers" /usr/libexec/appbox/make-laun
 # archive directory, which the base image's docker-clean hook empties.
 install -d -m 0755 /var/cache/appbox/archives/partial
 
+# Open links in the host's browser. xdg-utils is installed, so distrobox-init
+# does not add this link itself, and the real xdg-open in the box calls desktop
+# helpers that only the host has (kde-open on KDE). The target dangles at build
+# time: distrobox provides it when the box starts.
+ln -sf /usr/bin/distrobox-host-exec /usr/local/bin/xdg-open
+
 apt-get update
 apt-get -y upgrade
 # shellcheck disable=SC2046

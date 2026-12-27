@@ -99,6 +99,11 @@ launched_ok() {
 }
 check "launch starts its command when there is nothing to install" launched_ok
 
+echo "== Opening links"
+# The target is not in this container: distrobox provides it when a box starts.
+check "/usr/local/bin/xdg-open is a link to /usr/bin/distrobox-host-exec" \
+  [ "$(readlink /usr/local/bin/xdg-open)" = /usr/bin/distrobox-host-exec ]
+
 echo "== packages/appbox.packages"
 mapfile -t extra < <(grep -Ev '^[[:space:]]*(#|$)' "${src}/packages/appbox.packages")
 if [ "${#extra[@]}" -eq 0 ]; then
