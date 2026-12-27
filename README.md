@@ -88,6 +88,10 @@ Signal and Claude launchers to the app grid. App data lives in your normal
 home (`~/.config/Signal`, `~/.config/Claude`), so it survives recreating the
 box.
 
+Links that an app in the box opens with `xdg-open` (a sign-in page, for
+example) go to the host: the image links `/usr/local/bin/xdg-open` to
+`distrobox-host-exec`.
+
 ### Automatic recreate
 
 ```sh
