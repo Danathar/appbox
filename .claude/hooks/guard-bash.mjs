@@ -2379,10 +2379,33 @@ function mentionsAllexport(command) {
 // `${NAME:=value}` and `${NAME=value}` assign NAME, which allexport exports.
 const DEFAULT_ASSIGN = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?:?=/g;
 
-/** Record `NAME` (`NAME+` for an append) as exported when git or node would read it as a risk; `value` null when unknown. */
+/**
+ * Record `NAME` (`NAME+` for an append) as exported when git or node would read it as a risk; `value` null when unknown.
+ * A risky value is never replaced: subshells, child shells and the order commands run in are not followed, so a
+ * later `(export GIT_PAGER=cat)` may not change what git gets.
+ */
 function recordExport(state, name, value) {
     const bare = name.endsWith('+') ? name.slice(0, -1) : name;
-    if (EXPORT_WATCHED.test(bare)) (state.exportedEnv ??= {})[name] = value;
+    if (!EXPORT_WATCHED.test(bare)) return;
+    const env = (state.exportedEnv ??= {});
+    if (Object.hasOwn(env, name) && riskyEnv({ [name]: env[name] }) !== undefined) return;
+    env[name] = value;
+}
+
+/** Whether any of these settings is one recordExport() keeps. */
+function hasWatchedEnv(env) {
+    return Object.keys(env).some((name) => EXPORT_WATCHED.test(name.replace(/\+$/, '')));
+}
+
+/**
+ * The state for a command that starts other commands (a shell, a function call), with the settings
+ * written in front of it (`GIT_EXTERNAL_DIFF=/tmp/x bash -c 'git diff'`) counted as exported to them.
+ * The map is a copy: what that command exports itself does not reach the rest of the line.
+ */
+function passingEnv(state, inlineEnv) {
+    const inner = Object.assign(Object.create(state), { exportedEnv: { ...state.exportedEnv } });
+    for (const [name, value] of Object.entries(inlineEnv)) recordExport(inner, name, value);
+    return inner;
 }
 
 /** The variable a `read`, `printf -v`, `for`-style operand assigns: its name without a subscript, or null. */
@@ -2778,6 +2801,8 @@ function checkSegment(words, state) {
         if (r) return r;
     }
 
+    const called = checkFunctionCallEnv(w[0], inlineEnv, state);
+    if (called) return called;
     if (ECHOING_CHECKERS.has(cmd)) {
         const r =
             checkReader(cmd, args, stdinFrom) ??
@@ -2826,7 +2851,13 @@ function checkSegment(words, state) {
         );
     }
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
-    if (SHELLS.has(cmd)) return checkShell(cmd, args, words, state);
+    if (SHELLS.has(cmd)) {
+        // Read as the line stands first, then again with the settings in front: the second reading only adds
+        // refusals, so `GIT_PAGER=cat bash -c ...` cannot hide a risky GIT_PAGER exported earlier.
+        const r = checkShell(cmd, args, words, state);
+        if (r || !hasWatchedEnv(inlineEnv)) return r;
+        return checkShell(cmd, args, words, passingEnv(state, inlineEnv));
+    }
     // bash opens a redirection written on eval before eval runs its text, so
     // every command in the text inherits it: `eval git diff HEAD >.env` writes
     // .env as `git diff HEAD >.env` does. The text is checked with it.
@@ -2836,7 +2867,12 @@ function checkSegment(words, state) {
         // eval runs its text in this shell, so what the text exports (`set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/x'`)
         // is exported for the commands after it: the text records into this line's map, not one of its own.
         state.exportedEnv ??= {};
-        return checkCommand(args.join(' '), Object.assign(Object.create(state), carried));
+        const text = args.join(' ');
+        const r = checkCommand(text, Object.assign(Object.create(state), carried));
+        if (r || !hasWatchedEnv(inlineEnv)) return r;
+        // A setting in front of the eval (`GIT_EXTERNAL_DIFF=/tmp/x eval git diff`) reaches the text too.
+        // It is read a second time with a copy, since the setting ends with the eval.
+        return checkCommand(text, Object.assign(passingEnv(state, inlineEnv), carried));
     }
     // `trap 'exec <.env' DEBUG` runs its action in this shell later, as eval
     // would now. The rest of the words are still read below.
@@ -2942,6 +2978,7 @@ export function checkCommand(command, outer = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
+    const exportedBefore = JSON.stringify(state.exportedEnv ?? {});
     spreadGroupRedirects(segments);
     markPipedGroups(command, segments);
     if (!state.rechecking) {
@@ -2952,6 +2989,14 @@ export function checkCommand(command, outer = {}) {
     }
     for (const words of segments) {
         const r = checkSegment(words, state);
+        if (r) return r;
+    }
+    // Substitutions are read again if the line exported something, so that each is also read with it
+    // (`export GIT_EXTERNAL_DIFF=/tmp/x; echo "$(git diff)"`). The map is a copy: what a
+    // substitution exports ends with its subshell.
+    if (JSON.stringify(state.exportedEnv ?? {}) === exportedBefore) return null;
+    for (const sub of subs) {
+        const r = checkCommand(sub, passingEnv(state, {}));
         if (r) return r;
     }
     return null;
@@ -3073,6 +3118,30 @@ function checkFunctionCallRedirect(call, state) {
                 reason:
                     `\`${name}\` is a shell function called with a redirection, and bash applies it to every command ` +
                     `the function runs, so each is checked as though the redirection were written on it. ${r.reason}`,
+            };
+        }
+    }
+    return null;
+}
+
+/**
+ * A call of a shell function runs its body with what is exported by then and with the settings written
+ * in front of the call, so `f() { git diff; }; export GIT_EXTERNAL_DIFF=/tmp/x; f` and
+ * `GIT_EXTERNAL_DIFF=/tmp/x f` run that program, though the body is read before either. As in
+ * checkFunctionCallRedirect(), every segment the line holds is checked again with them.
+ */
+function checkFunctionCallEnv(name, inlineEnv, state) {
+    if (state.rechecking || !state.functions?.has(name)) return null;
+    const inner = Object.assign(passingEnv(state, inlineEnv), { rechecking: true });
+    if (!Object.keys(inner.exportedEnv).length) return null;
+    for (const body of state.knownSegments ?? []) {
+        const r = checkSegment(body, inner);
+        if (r) {
+            return {
+                ...r,
+                reason:
+                    `\`${name}\` is a shell function, and its commands get the variables exported before the call or set ` +
+                    `in front of it, so each is checked with them. ${r.reason}`,
             };
         }
     }

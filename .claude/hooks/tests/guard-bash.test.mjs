@@ -90,6 +90,15 @@ const allowed = [
     'cat ~/.ssh/id_ed25519.pub',
     'jq . .claude/settings.json',
     'actionlint',
+    // a harmless setting, or one that reaches no git, in front of a shell, a function call or a substitution
+    "GIT_PAGER=cat bash -c 'git log -1'",
+    "GIT_EXTERNAL_DIFF=/tmp/x bash -c 'ls'; git log -1",
+    "GIT_PAGER=cat bash -c 'export GIT_EXTERNAL_DIFF=/tmp/x'; git log -1",
+    'GIT_PAGER=cat eval git log -1',
+    'f() { git log -1; }; f',
+    'f() { git log -1; }; GIT_PAGER=cat f',
+    'f() { ls; }; export GIT_EXTERNAL_DIFF=/tmp/x; f',
+    'export GIT_PAGER=cat; echo "$(git log -1)"',
     // reading HOME/PATH, and builtins that assign other names, stay allowed
     'echo "$HOME" && git status',
     // arithmetic on other names, and a subshell that only prints a name
@@ -1442,6 +1451,26 @@ const blocked = [
     // eval runs its text in this shell, so an assignment or export inside it is exported for a later git
     ["set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     ["eval 'export GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    // a setting in front of a shell, an eval or a function call reaches the git inside it
+    ["GIT_EXTERNAL_DIFF=/tmp/evil bash -c 'git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
+    ["env GIT_EXTERNAL_DIFF=/tmp/evil sh -c 'git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
+    ["echo 'git diff HEAD~1 HEAD' | GIT_EXTERNAL_DIFF=/tmp/evil bash", /GIT_EXTERNAL_DIFF/],
+    ['GIT_EXTERNAL_DIFF=/tmp/evil eval git diff HEAD~1 HEAD', /GIT_EXTERNAL_DIFF/],
+    ['f() { git diff HEAD~1 HEAD; }; GIT_EXTERNAL_DIFF=/tmp/evil f', /`f` is a shell function, .*GIT_EXTERNAL_DIFF/],
+    // an export reaches a function written before it, and a command substitution after it
+    ['f() { git diff HEAD~1 HEAD; }; export GIT_EXTERNAL_DIFF=/tmp/evil; f', /`f` is a shell function, .*GIT_EXTERNAL_DIFF/],
+    ['export GIT_EXTERNAL_DIFF=/tmp/evil; echo "$(git diff HEAD~1 HEAD)"', /GIT_EXTERNAL_DIFF/],
+    ['export GIT_EXTERNAL_DIFF=/tmp/evil; x=$(git diff HEAD~1 HEAD)', /GIT_EXTERNAL_DIFF/],
+    ['export GIT_EXTERNAL_DIFF=/tmp/evil; diff <(git diff HEAD~1 HEAD) /dev/null', /GIT_EXTERNAL_DIFF/],
+    // a later or temporary harmless value does not hide a risky one already exported
+    ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat eval true; git log -1", /GIT_PAGER/],
+    ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat bash -c 'git log -1'", /GIT_PAGER/],
+    ["export GIT_PAGER=/tmp/evil; eval 'echo \"$(git log -1)\"; export GIT_PAGER=cat'", /GIT_PAGER/],
+    ["export GIT_EDITOR=/tmp/evil; x=$(git commit --amend); export GIT_EDITOR=true", /GIT_EDITOR/],
+    ['export GIT_EXTERNAL_DIFF=/tmp/evil; echo "$(true)" "$(git diff HEAD~1 HEAD)"', /GIT_EXTERNAL_DIFF/],
+    ["eval 'export GIT_PAGER=/tmp/evil; x=$(export GIT_PAGER=cat)'; git log -1", /GIT_PAGER/],
+    ['export GIT_PAGER=/tmp/evil; (export GIT_PAGER=cat); git log -1', /GIT_PAGER/],
+    ["export GIT_PAGER=/tmp/evil; bash -c 'export GIT_PAGER=cat'; git log -1", /GIT_PAGER/],
     // a trap action runs in this shell too, so an export inside it reaches a later git
     ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' DEBUG; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' EXIT; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],

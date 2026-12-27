@@ -188,6 +188,12 @@ features is blocked.
   `--ignore-environment` and `exec -c` can remove `GIT_CONFIG` environment
   settings that enforce safe Git behavior.
 - **Environment:** `GIT_EXTERNAL_DIFF` can make Git run an external program.
+  It is refused in front of `git`, and also where it reaches a `git` one step
+  away: a command substitution or a function call after `export`, and a shell,
+  an `eval` or a function call with the setting written in front of it
+  (`GIT_EXTERNAL_DIFF=/tmp/x bash -c 'git diff'`).
+  A risky value once exported on a line stays in effect for the rest of it: a
+  later harmless export, also in a subshell or child shell, does not clear it.
   Assigning `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` or `BASH_ENV` is refused
   too, because the dynamic linker, or bash, then loads code from another file
   before a pre-approved command starts. So is assigning `SHELLOPTS` or `PS4`:
