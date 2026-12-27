@@ -1462,6 +1462,10 @@ const blocked = [
     ['export GIT_EXTERNAL_DIFF=/tmp/evil; echo "$(git diff HEAD~1 HEAD)"', /GIT_EXTERNAL_DIFF/],
     ['export GIT_EXTERNAL_DIFF=/tmp/evil; x=$(git diff HEAD~1 HEAD)', /GIT_EXTERNAL_DIFF/],
     ['export GIT_EXTERNAL_DIFF=/tmp/evil; diff <(git diff HEAD~1 HEAD) /dev/null', /GIT_EXTERNAL_DIFF/],
+    // a later or temporary harmless value does not hide a risky one already exported
+    ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat eval true; git log -1", /GIT_PAGER/],
+    ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat bash -c 'git log -1'", /GIT_PAGER/],
+    ["export GIT_PAGER=/tmp/evil; eval 'echo \"$(git log -1)\"; export GIT_PAGER=cat'", /GIT_PAGER/],
     // a trap action runs in this shell too, so an export inside it reaches a later git
     ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' DEBUG; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' EXIT; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],

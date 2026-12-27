@@ -2385,6 +2385,11 @@ function recordExport(state, name, value) {
     if (EXPORT_WATCHED.test(bare)) (state.exportedEnv ??= {})[name] = value;
 }
 
+/** Whether any of these settings is one recordExport() keeps. */
+function hasWatchedEnv(env) {
+    return Object.keys(env).some((name) => EXPORT_WATCHED.test(name.replace(/\+$/, '')));
+}
+
 /**
  * The state for a command that starts other commands (a shell, a function call), with the settings
  * written in front of it (`GIT_EXTERNAL_DIFF=/tmp/x bash -c 'git diff'`) counted as exported to them.
@@ -2839,7 +2844,13 @@ function checkSegment(words, state) {
         );
     }
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, { ...(state.exportedEnv ?? {}), ...inlineEnv });
-    if (SHELLS.has(cmd)) return checkShell(cmd, args, words, passingEnv(state, inlineEnv));
+    if (SHELLS.has(cmd)) {
+        // Read as the line stands first, then again with the settings in front: the second reading only adds
+        // refusals, so `GIT_PAGER=cat bash -c ...` cannot hide a risky GIT_PAGER exported earlier.
+        const r = checkShell(cmd, args, words, state);
+        if (r || !hasWatchedEnv(inlineEnv)) return r;
+        return checkShell(cmd, args, words, passingEnv(state, inlineEnv));
+    }
     // bash opens a redirection written on eval before eval runs its text, so
     // every command in the text inherits it: `eval git diff HEAD >.env` writes
     // .env as `git diff HEAD >.env` does. The text is checked with it.
@@ -2848,10 +2859,13 @@ function checkSegment(words, state) {
         const carried = stdinFrom !== undefined || outs.length ? { carriedRedirects: { outs, stdinFrom } } : {};
         // eval runs its text in this shell, so what the text exports (`set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/x'`)
         // is exported for the commands after it: the text records into this line's map, not one of its own.
-        // A setting in front of the eval (`GIT_EXTERNAL_DIFF=/tmp/x eval git diff`) reaches the text too.
         state.exportedEnv ??= {};
-        for (const [name, value] of Object.entries(inlineEnv)) recordExport(state, name, value);
-        return checkCommand(args.join(' '), Object.assign(Object.create(state), carried));
+        const text = args.join(' ');
+        const r = checkCommand(text, Object.assign(Object.create(state), carried));
+        if (r || !hasWatchedEnv(inlineEnv)) return r;
+        // A setting in front of the eval (`GIT_EXTERNAL_DIFF=/tmp/x eval git diff`) reaches the text too.
+        // It is read a second time with a copy, since the setting ends with the eval.
+        return checkCommand(text, Object.assign(passingEnv(state, inlineEnv), carried));
     }
     // `trap 'exec <.env' DEBUG` runs its action in this shell later, as eval
     // would now. The rest of the words are still read below.
@@ -2953,6 +2967,11 @@ export function checkCommand(command, outer = {}) {
     if (assigned) return assigned;
     const defaulted = defaultedNameRefusal(command);
     if (defaulted) return defaulted;
+    for (const sub of subs) {
+        const r = checkCommand(sub, state);
+        if (r) return r;
+    }
+    const exportedBefore = JSON.stringify(state.exportedEnv ?? {});
     spreadGroupRedirects(segments);
     markPipedGroups(command, segments);
     if (!state.rechecking) {
@@ -2965,8 +2984,10 @@ export function checkCommand(command, outer = {}) {
         const r = checkSegment(words, state);
         if (r) return r;
     }
-    // After the segments, so that a substitution is read with what the line exports
-    // (`export GIT_EXTERNAL_DIFF=/tmp/x; echo "$(git diff)"`).
+    // Substitutions are read again if the line exported something, so that each is also read with it
+    // (`export GIT_EXTERNAL_DIFF=/tmp/x; echo "$(git diff)"`). The first reading stays: a later
+    // `export GIT_PAGER=cat` must not hide a risky value the substitution started with.
+    if (JSON.stringify(state.exportedEnv ?? {}) === exportedBefore) return null;
     for (const sub of subs) {
         const r = checkCommand(sub, state);
         if (r) return r;
