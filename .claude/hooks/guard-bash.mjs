@@ -2379,10 +2379,17 @@ function mentionsAllexport(command) {
 // `${NAME:=value}` and `${NAME=value}` assign NAME, which allexport exports.
 const DEFAULT_ASSIGN = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?:?=/g;
 
-/** Record `NAME` (`NAME+` for an append) as exported when git or node would read it as a risk; `value` null when unknown. */
+/**
+ * Record `NAME` (`NAME+` for an append) as exported when git or node would read it as a risk; `value` null when unknown.
+ * A risky value is never replaced: subshells, child shells and the order commands run in are not followed, so a
+ * later `(export GIT_PAGER=cat)` may not change what git gets.
+ */
 function recordExport(state, name, value) {
     const bare = name.endsWith('+') ? name.slice(0, -1) : name;
-    if (EXPORT_WATCHED.test(bare)) (state.exportedEnv ??= {})[name] = value;
+    if (!EXPORT_WATCHED.test(bare)) return;
+    const env = (state.exportedEnv ??= {});
+    if (Object.hasOwn(env, name) && riskyEnv({ [name]: env[name] }) !== undefined) return;
+    env[name] = value;
 }
 
 /** Whether any of these settings is one recordExport() keeps. */
@@ -2985,11 +2992,11 @@ export function checkCommand(command, outer = {}) {
         if (r) return r;
     }
     // Substitutions are read again if the line exported something, so that each is also read with it
-    // (`export GIT_EXTERNAL_DIFF=/tmp/x; echo "$(git diff)"`). The first reading stays: a later
-    // `export GIT_PAGER=cat` must not hide a risky value the substitution started with.
+    // (`export GIT_EXTERNAL_DIFF=/tmp/x; echo "$(git diff)"`). The map is a copy: what a
+    // substitution exports ends with its subshell.
     if (JSON.stringify(state.exportedEnv ?? {}) === exportedBefore) return null;
     for (const sub of subs) {
-        const r = checkCommand(sub, state);
+        const r = checkCommand(sub, passingEnv(state, {}));
         if (r) return r;
     }
     return null;

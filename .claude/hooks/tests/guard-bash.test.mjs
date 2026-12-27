@@ -1466,6 +1466,11 @@ const blocked = [
     ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat eval true; git log -1", /GIT_PAGER/],
     ["export GIT_PAGER=/tmp/evil; GIT_PAGER=cat bash -c 'git log -1'", /GIT_PAGER/],
     ["export GIT_PAGER=/tmp/evil; eval 'echo \"$(git log -1)\"; export GIT_PAGER=cat'", /GIT_PAGER/],
+    ["export GIT_EDITOR=/tmp/evil; x=$(git commit --amend); export GIT_EDITOR=true", /GIT_EDITOR/],
+    ['export GIT_EXTERNAL_DIFF=/tmp/evil; echo "$(true)" "$(git diff HEAD~1 HEAD)"', /GIT_EXTERNAL_DIFF/],
+    ["eval 'export GIT_PAGER=/tmp/evil; x=$(export GIT_PAGER=cat)'; git log -1", /GIT_PAGER/],
+    ['export GIT_PAGER=/tmp/evil; (export GIT_PAGER=cat); git log -1', /GIT_PAGER/],
+    ["export GIT_PAGER=/tmp/evil; bash -c 'export GIT_PAGER=cat'; git log -1", /GIT_PAGER/],
     // a trap action runs in this shell too, so an export inside it reaches a later git
     ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' DEBUG; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     ["trap 'export GIT_EXTERNAL_DIFF=/tmp/evil' EXIT; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
