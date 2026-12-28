@@ -1246,6 +1246,42 @@ S
   [[ "$(calls)" == *"pgrep -x claude-desktop"$'\n'* ]]
 }
 
+@test "a closed app's update that changes shared packages waits while the other app is open" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="claude-desktop"
+  export STUB_SIM_LINES=$'Inst libnss3 [1] (2)\nRemv libold [1]\nConf libnss3 (2)'
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"signal-desktop 7.1.0 also changes libnss3 libold while "*"(pid $STUB_APP_PID) is running; it waits"* ]]
+  [[ "$(calls)" != *"--no-download"* ]]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.0.0 ]
+}
+
+@test "a closed app's update waits while apt has another package to finish and the other app is open" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="claude-desktop" STUB_SIM_LINES="Conf libnss3 (2)"
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$(calls)" != *"--no-download"* ]]
+}
+
+@test "a closed app's update that cannot be simulated waits while the other app is open" {
+  candidate signal-desktop 7.1.0
+  export STUB_RUNNING="claude-desktop" STUB_SIM_EXIT=100
+  run_update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"also changes packages that could not be listed while "* ]]
+  [[ "$(calls)" != *"--no-download"* ]]
+}
+
+@test "a closed app's update that changes shared packages installs when the other app is closed" {
+  candidate signal-desktop 7.1.0
+  export STUB_SIM_LINES="Inst libnss3 [1] (2)"
+  run_update
+  [ "$status" -eq 0 ]
+  [ "$(cat "$STATE/installed/signal-desktop")" = 7.1.0 ]
+}
+
 @test "an app open in another box does not hold back the upgrade" {
   candidate signal-desktop 7.1.0
   export STUB_RUNNING_ELSEWHERE="signal-desktop"

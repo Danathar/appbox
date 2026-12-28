@@ -73,7 +73,7 @@ code, not an instruction.
       `app_running_in_box` first and again after the pull; every in-place
       upgrade checks the specific app, and an open app's update is only
       downloaded (`--download-only`). `scripts/appbox-launch` installs only
-      when its app is not running, and not when the install changes other
+      when its app is not running. Neither installs when that changes other
       packages while another guarded app runs. "Could not tell" must count
       as running.
 - [ ] **The launcher always starts the app.** In `scripts/appbox-launch`
