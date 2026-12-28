@@ -87,8 +87,8 @@ install-only since `972558d`. The comment is stale; the behaviour is right.
 ## Open threads
 
 - `docs/TODO.md` holds the owner's follow-ups (signed commits, key backup,
-  keyless signing, podman signature policy, smaller weekly download, CI smoke
-  test, failure notification, desktop migration).
+  keyless signing, podman signature policy, smaller weekly download, failure
+  notification, desktop migration).
 - The `hold` label did not exist when PR #60 was opened; it has to exist
   before the owner can use it as the brake.
 
