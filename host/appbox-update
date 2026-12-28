@@ -500,10 +500,12 @@ install_closed_app() {
         [ "${app}" = "${pkg}" ] || others="${others:+${others} }${app}"
     done
     if [ -n "${others}" ] && running="$(app_running_in_box "${others}" 8>&-)"; then
-        if ! changes="$(in_box apt-get -s -o "Dir::Cache::archives=${launch_cache}" \
-            install --only-upgrade "${pkg}" 8>&- |
-            awk -v pkg="${pkg}" '/^(Inst|Remv|Conf) / && $2 != pkg && !seen[$2]++ { printf " %s", $2 }' 8>&-)"; then
+        # Each command stays on one line: kcov never credits the first line of a
+        # multi-line one, and the coverage gate counts it as unrun.
+        if ! changes="$(in_box apt-get -s -o "Dir::Cache::archives=${launch_cache}" install --only-upgrade "${pkg}" 8>&-)"; then
             changes=" packages that could not be listed"
+        else
+            changes="$(awk -v pkg="${pkg}" '/^(Inst|Remv|Conf) / && $2 != pkg && !seen[$2]++ { printf " %s", $2 }' <<< "${changes}" 8>&-)"
         fi
         if [ -n "${changes}" ]; then
             echo "${pkg} ${candidate} also changes${changes} while ${running} is running; it waits"
