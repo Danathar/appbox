@@ -117,8 +117,9 @@ request (#117, #154). `scripts/mutation-check.mjs` does that audit for the chang
 ## Known weak spots
 
 - **Machines are not observed.** Nothing reports a failed update on a
-  machine back to the repository. `docs/TODO.md` has "Notify on update
-  failure" (an `OnFailure=` unit) for the user side.
+  machine back to the repository. The user gets a notification for most
+  failures; `docs/TODO.md` ("Notify on update failure") lists the ones that
+  still only reach the journal.
 - **The e2e build cannot open an app.** It can check that packages, launchers
   and the init hook are in place; it cannot click Signal. Behaviour with a
   real open app is pinned by the bats tests with stubs and by the manual

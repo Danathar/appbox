@@ -61,25 +61,29 @@ under a running Signal is a failure.
 
 ## Current priorities
 
-From [TODO.md](TODO.md), roughly in order:
+From [TODO.md](TODO.md), roughly in order. Items marked _owner_ need a
+signing key, a secret or a machine, so only the owner can do them; the rest
+are open to agents.
 
-1. **Protect `main`.** A ruleset that blocks force pushes and deletion and
-   requires `test`. With no human merge gate, this is what makes the checks
-   binding.
-2. **Signed commits, verified by the updater.** So a stolen token cannot put
-   code on every machine. The allowed-signers file must live outside the
-   repository.
-3. **Back up the cosign key, or move to keyless signing** with the
+1. **Signed commits, verified by the updater** (_owner_). So a stolen token
+   cannot put code on every machine. The allowed-signers file must live
+   outside the repository.
+2. **Back up the cosign key, or move to keyless signing** (_owner_) with the
    workflow's OIDC identity, which removes the key altogether.
-4. **Make podman enforce the signature**, so a manual
-   `distrobox assemble create` is checked too.
-5. **Smoke-test the image in CI before pushing**: launchers exist, Signal
-   starts, Claude Desktop still installs in a throwaway container.
-6. **Notify on update failure** with an `OnFailure=` unit.
-7. **Shrink the weekly download** by splitting layers or using
+3. **Make podman enforce the signature** (_owner_ on each machine), so a
+   manual `distrobox assemble create` is checked too.
+4. **Shrink the weekly download** by splitting layers or using
    `zstd:chunked`.
-8. **Roll out to the desktop**, and see whether the 14-day notification
-   becomes routine on a machine where Signal never quits.
+5. **Tell the user when an in-place app update keeps failing.** Failed
+   rebuilds, failed signature checks and missing launchers already raise a
+   notification; a failed app download or install only reaches the journal.
+6. **Roll out to the desktop** (_owner_), and see whether the 14-day
+   notification becomes routine on a machine where Signal never quits.
+
+Done, and now relied on: `main` is protected
+([branch-protection.md](branch-protection.md)), and every published image,
+the daily one included, passes the checks in `tests/e2e/` before machines are
+offered it.
 
 ## Keeping this page honest
 
