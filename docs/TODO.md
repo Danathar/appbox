@@ -83,12 +83,12 @@ order within each section. Tick items off or delete them as they are done.
 
 ## Reliability and testing
 
-- [ ] **Smoke-test the image in CI before pushing.** For example: check that
-  every `.desktop` path in `distrobox.ini` (and `hosts/*.ini`) exists in the
-  image, run `signal-desktop --version`, and run `claude-desktop-sync` in a
-  throwaway container to prove Claude Desktop still installs. That throwaway
-  install is never pushed, so it doesn't conflict with the licensing rule.
-  This catches package and launcher renames before they reach a machine.
+- [x] **Smoke-test the image in CI before pushing.** Done 2026-12-22 (#284):
+  `build-appbox.yml` runs `tests/e2e/run.sh` on the built image before it
+  pushes, on the daily run too. It checks the packages, vendor keys and
+  exported launchers, and installs Claude Desktop in a throwaway container
+  that is never pushed. It checks that Signal is installed but does not start
+  it.
 
 - [ ] **Notify on update failure.** A failed signature check now sends a
   critical notification, once a day (a failed rebuild, a missing launcher and

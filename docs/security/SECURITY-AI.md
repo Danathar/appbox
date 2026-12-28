@@ -400,11 +400,11 @@ Without the owner's explicit, in-conversation instruction, an agent never:
 These are tracked in [docs/TODO.md](../TODO.md) and are why the mechanical
 gate matters:
 
-- **Branch protection.** Until a ruleset requires `test` and blocks force
-  pushes, anyone with push access, or a stolen token, can put code on `main`
-  directly.
-- **Signed commits.** `host/appbox-update` does not verify commit signatures
-  before it fast-forwards. A planned `git merge --ff-only --verify-signatures`
+- **Signed commits.** The ruleset on `main` stops direct and force pushes
+  ([branch-protection.md](../branch-protection.md)), but not a stolen token
+  that opens a pull request and merges it once the checks pass.
+  `host/appbox-update` does not verify commit signatures before it
+  fast-forwards. A planned `git merge --ff-only --verify-signatures`
   (with an allowed-signers file outside the repository) would close that.
 - **Key backup and keyless signing.** The cosign private key exists in one
   place plus the write-only secret. Keyless signing with the workflow's OIDC
