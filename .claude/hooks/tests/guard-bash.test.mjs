@@ -1451,6 +1451,14 @@ const blocked = [
     // eval runs its text in this shell, so an assignment or export inside it is exported for a later git
     ["set -a; eval 'GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
     ["eval 'export GIT_EXTERNAL_DIFF=/tmp/evil'; git diff HEAD~1 HEAD", /GIT_EXTERNAL_DIFF/],
+    // set -a exports a variable that a builtin assigns by name
+    ['set -a; printf -v GIT_EXTERNAL_DIFF /tmp/evil; git diff', /GIT_EXTERNAL_DIFF/],
+    ['set -a; printf -vGIT_EXTERNAL_DIFF /tmp/evil; git diff', /GIT_EXTERNAL_DIFF/],
+    ['set -a; mapfile GIT_EXTERNAL_DIFF < list.txt; git diff', /GIT_EXTERNAL_DIFF/],
+    ['set -a; readarray GIT_EXTERNAL_DIFF < list.txt; git diff', /GIT_EXTERNAL_DIFF/],
+    // an append sets the variable too, and a harmless setting beside a risky one does not hide it
+    ['export GIT_EXTERNAL_DIFF+=/tmp/evil; git diff', /GIT_EXTERNAL_DIFF/],
+    ["FOO=1 GIT_EXTERNAL_DIFF=/tmp/evil bash -c 'git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
     // a setting in front of a shell, an eval or a function call reaches the git inside it
     ["GIT_EXTERNAL_DIFF=/tmp/evil bash -c 'git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
     ["env GIT_EXTERNAL_DIFF=/tmp/evil sh -c 'git diff HEAD~1 HEAD'", /GIT_EXTERNAL_DIFF/],
@@ -1825,6 +1833,23 @@ const fedBlocked = [
     [`echo -e 'true \\c ; ${FORCED}' | sh`, /force push/],
     // an o earlier in the cluster still takes the next word as its value
     [`bash -oc pipefail '${NO_INDEX}'`, /--no-index/],
+    // -e stays on when a later option word does not turn it off
+    [`echo -e -n 'git status\\n${FORCED}' | sh`, /force push/],
+    // \u and \U escapes in echo -e and %b, and an octal escape without a leading 0 in %b
+    ["echo -e '\\u0073udo ls' | sh", /privilege escalation/],
+    ["echo -e '\\U00000073udo ls' | sh", /privilege escalation/],
+    ["printf '%b' '\\u0073udo ls' | sh", /privilege escalation/],
+    ["printf '%b' '\\U00000073udo ls' | sh", /privilege escalation/],
+    ["printf '%b' '\\163udo ls' | sh", /privilege escalation/],
+    // the shell drops a NUL, so the letters around it join
+    ["printf 'su\\0do ls' | sh", /privilege escalation/],
+    // \c cuts the text at the right place after an escape or a conversion that changed its length
+    ["(echo -e '\\x67it log \\cXYZ'; echo '--output=x') | sh", /writes a file/],
+    ["(echo -e 'git log \\cX\\c'; echo '--output=x') | sh", /writes a file/],
+    ["(printf '%s %b' git 'log \\cX'; echo '--output=x') | sh", /writes a file/],
+    ["(printf '%b%s%b' 'git log \\c' z 'q\\c'; echo '--output=x') | sh", /writes a file/],
+    // a %b with no \c does not end the output
+    ["(printf '%b ' true ';' 'git log \\c'; echo '--output=x') | sh", /writes a file/],
 ];
 
 test('too much text printed into a shell is refused before the hook runs out of memory', () => {
@@ -1834,6 +1859,20 @@ test('too much text printed into a shell is refused before the hook runs out of 
     }
     const r = runHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `${print(70)}| sh` } }));
     assert.equal(r.status, 2);
+    assert.match(r.stderr, /too much to check/);
+});
+
+// One printf that repeats a long format fills memory before its text is complete, and a
+// hook that runs out of memory does not exit 2, so the command would run.
+test('a printf that repeats a long format is refused before it fills memory', () => {
+    const command = `printf '${'x'.repeat(50000)}%s' ${'a '.repeat(50000)}| sh`;
+    const r = spawnSync(process.execPath, ['--max-old-space-size=256', HOOK], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+        encoding: 'utf8',
+        timeout: 20000,
+        env: BASE_ENV,
+    });
+    assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /too much to check/);
 });
 
