@@ -73,7 +73,7 @@ that would break a real machine.
   is open. Upgrades happen only for a closed app, in two places:
   `host/appbox-update` (apps listed in `guarded_apps`), and
   `scripts/appbox-launch` right before the app it starts, never while that
-  app runs and never changing other packages while another guarded app runs.
+  app runs. Neither changes other packages while another guarded app runs.
   While an app is open, `host/appbox-update` may only download its update, to
   `/var/cache/appbox/downloads`, then publish it to `/var/cache/appbox/archives`.
   Init hooks install only and never upgrade,

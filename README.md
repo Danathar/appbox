@@ -128,9 +128,10 @@ Each run of `host/appbox-update`:
    rebuilds stops here.
 3. **Daily app check:** otherwise (box not due yet, or the rebuild was
    skipped), once every 20 hours, checks Signal and Claude inside the box for
-   newer versions. A closed app is upgraded in place. For an open app the
-   update is staged in `/var/cache/appbox/downloads` and published to
-   `/var/cache/appbox/archives` in the box for a later install.
+   newer versions. A closed app is upgraded in place, unless the update would
+   also change other packages while the other app is open; then it waits. For
+   an open app the update is staged in `/var/cache/appbox/downloads` and
+   published to `/var/cache/appbox/archives` in the box for a later install.
 
 A rebuild or app check that fails (offline, a registry or apt error) is
 tried again an hour later, not on every 15-minute run. Updates are always

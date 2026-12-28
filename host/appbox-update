@@ -11,8 +11,10 @@
 #     time one is skipped, and once a day once the box is twice that age.
 #   - Otherwise (box not due yet, or the rebuild was skipped), once a day,
 #     checks each guarded app for an update. A closed app is upgraded in
-#     place. For an open app the update is staged in /var/cache/appbox/downloads
-#     and linked into /var/cache/appbox/archives in the box. The exported
+#     place, unless that would also change other packages while another
+#     guarded app is open. For an open app the update is staged in
+#     /var/cache/appbox/downloads and linked into
+#     /var/cache/appbox/archives in the box. The exported
 #     launcher installs it on the next start. For a box exported from the
 #     vendor launchers instead, the daily check installs it after the app
 #     is closed.
@@ -465,7 +467,7 @@ offer_update() {
 # Every command run under the lock gets its descriptor closed (8>&-), so
 # nothing started here (podman's conmon, a package's daemon) keeps holding it.
 install_closed_app() {
-    local pkg="$1" installed="$2" candidate="$3" running
+    local pkg="$1" installed="$2" candidate="$3" running app others="" changes
     exec 8>> "${apt_lock}"
     if ! flock -w 600 8; then
         exec 8>&-
@@ -489,6 +491,27 @@ install_closed_app() {
         exec 8>&-
         offer_update "${pkg}" "${candidate}"
         return 0
+    fi
+    # The same rule as try_update in scripts/appbox-launch: while another
+    # guarded app is open, install only if no other package changes (a shared
+    # library it uses). "Conf" also catches an interrupted install that apt
+    # would finish first.
+    for app in ${guarded_apps}; do
+        [ "${app}" = "${pkg}" ] || others="${others:+${others} }${app}"
+    done
+    if [ -n "${others}" ] && running="$(app_running_in_box "${others}" 8>&-)"; then
+        # Each command stays on one line: kcov never credits the first line of a
+        # multi-line one, and the coverage gate counts it as unrun.
+        if ! changes="$(in_box apt-get -s -o "Dir::Cache::archives=${launch_cache}" install --only-upgrade "${pkg}" 8>&-)"; then
+            changes=" packages that could not be listed"
+        else
+            changes="$(awk -v pkg="${pkg}" '/^(Inst|Remv|Conf) / && $2 != pkg && !seen[$2]++ { printf " %s", $2 }' <<< "${changes}" 8>&-)"
+        fi
+        if [ -n "${changes}" ]; then
+            echo "${pkg} ${candidate} also changes${changes} while ${running} is running; it waits"
+            exec 8>&-
+            return 0
+        fi
     fi
     echo "Upgrading ${pkg} ${installed} -> ${candidate}"
     in_box sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -q \
