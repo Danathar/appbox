@@ -261,7 +261,14 @@ case "$1" in
     [ "$1" = sudo ] && shift
     pkg="${*: -1}"
     case "$1" in
-      apt-get) exit "${STUB_APT_UPDATE_EXIT:-0}" ;;
+      apt-get)
+        [ "$2" = -s ] || exit "${STUB_APT_UPDATE_EXIT:-0}"
+        # apt-get -s install --only-upgrade PKG. STUB_SIM_LINES adds output
+        # lines (other packages it would change); STUB_SIM_EXIT fails it.
+        printf 'Inst %s [1] (2)\nConf %s (2)\n' "$pkg" "$pkg"
+        [ -z "${STUB_SIM_LINES:-}" ] || printf '%s\n' "$STUB_SIM_LINES"
+        exit "${STUB_SIM_EXIT:-0}"
+        ;;
       dpkg-query)
         if [ ! -f "$STUB_STATE/installed/$pkg" ]; then
           echo "dpkg-query: no packages found matching $pkg" >&2
