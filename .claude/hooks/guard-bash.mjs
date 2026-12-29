@@ -3027,7 +3027,14 @@ export function checkCommand(command, outer = {}) {
     const loops = [];
     for (const [at, words] of segments.entries()) {
         for (let n = loopsOpened(words); n > 0; n--) loops.push(at);
-        const r = checkSegment(words, state) ?? (words[0] === 'done' ? checkNextPass(segments.slice(0, at), loops.pop(), state) : null);
+        let r = checkSegment(words, state);
+        for (let n = loopsClosed(words); !r && n > 0; n--) r = checkNextPass(segments.slice(0, at), loops.pop(), state);
+        if (r) return r;
+    }
+    // A loop with a brace body (`for i in 1 2; { ...; }`) has no `done`, and an enclosing loop's
+    // `done` then takes its start. What is still open is checked from the earliest start.
+    if (loops.length) {
+        const r = checkNextPass(segments, loops[0], state);
         if (r) return r;
     }
     const trapped = checkTrapActions(state);
@@ -3198,6 +3205,18 @@ function loopsOpened(words) {
         else if (!KEYWORDS.has(w) && w !== 'time' && w !== 'coproc') break;
     }
     return opened;
+}
+
+/**
+ * How many loops a segment closes. Bash reads `done` straight after `}`, `fi`, `esac`, `]]` or
+ * another `done`, with no `;` between (`do { ...; } done`), so each in that leading run counts.
+ */
+function loopsClosed(words) {
+    let closed = 0;
+    for (const [i, w] of words.entries()) {
+        if (w === 'done' && (i === 0 || GROUP_CLOSERS.has(words[i - 1]) || words[i - 1] === ']]')) closed++;
+    }
+    return closed;
 }
 
 /**

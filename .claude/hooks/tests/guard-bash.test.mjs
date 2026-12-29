@@ -109,6 +109,8 @@ const allowed = [
     'git log -1; time for i in 1 2; do export GIT_EXTERNAL_DIFF=/tmp/x; done',
     'git log -1; { for i in 1 2; do export GIT_EXTERNAL_DIFF=/tmp/x; done; }',
     'for i in 1 2; do git log -1; done; for i in 1 2; do export GIT_EXTERNAL_DIFF=/tmp/x; done',
+    'for i in 1 2; do { git log -1; } done; for i in 1 2; do export GIT_EXTERNAL_DIFF=/tmp/x; done',
+    'git log -1; for i in 1 2; { export GIT_EXTERNAL_DIFF=/tmp/x; }',
     "trap 'git log -1' EXIT; export GIT_PAGER=cat",
     "trap 'git log -1' EXIT; GIT_PAGER=cat exit",
     "trap 'rm -f x' EXIT; export GIT_EXTERNAL_DIFF=/tmp/x",
@@ -1508,6 +1510,15 @@ const blocked = [
     ['for i in 1 2; do for j in 1 2; do git diff HEAD; done; export GIT_EXTERNAL_DIFF=/tmp/evil; done', /next pass of a loop /],
     ["for i in 1 2; do bash -c 'git diff HEAD'; export GIT_EXTERNAL_DIFF=/tmp/evil; done", /next pass of a loop /],
     ['f() { git diff HEAD; }; for i in 1 2; do f; export GIT_EXTERNAL_DIFF=/tmp/evil; done', /next pass of a loop /],
+    // `done` straight after a closing word, and a loop with a brace body, which has none
+    ['for i in 1 2; do { git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil; } done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; do if true; then git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil; fi done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; do case x in x) git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil;; esac done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; do for j in 1; do git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil; done done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; do git diff HEAD; for j in 1; do export GIT_EXTERNAL_DIFF=/tmp/evil; done done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; do git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil; [[ -n x ]] done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; { git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil; }', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
+    ['for i in 1 2; do git diff HEAD; for j in 1; { :; }; export GIT_EXTERNAL_DIFF=/tmp/evil; done', /next pass of a loop .*GIT_EXTERNAL_DIFF/],
     // a loop whose start is not found is taken to begin with the line
     ['function g for i in 1 2; do git diff HEAD; export GIT_EXTERNAL_DIFF=/tmp/evil; done', /next pass of a loop /],
     // a trap action runs when the trap fires, with what has been exported by then
