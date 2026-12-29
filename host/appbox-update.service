@@ -14,3 +14,7 @@ ExecStart=%h/claude/appbox/host/appbox-update
 Restart=on-failure
 RestartSec=2min
 TimeoutStartSec=1h
+# The app check starts the box if it is stopped, inside this unit. The default
+# KillMode would kill what is left when the run ends, stopping the box and any
+# app opened in it meanwhile. Kill only the script.
+KillMode=process
