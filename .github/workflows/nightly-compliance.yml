@@ -42,6 +42,15 @@ name: Nightly compliance
 on:
   schedule:
     - cron: '41 9 * * *' # daily, after the 05:17 UTC image build has had time to finish
+  # The files the nightly compares with their originals. A merge that syncs one
+  # is what clears a red comparison; without this the badge stays red until the
+  # next night.
+  push:
+    branches: [main]
+    paths:
+      - .claude/hooks/shell-reader.mjs
+      - tests/fixtures/gate-refusal-corpus.json
+      - policies/check-policies-corpus.json
   workflow_dispatch:
 
 concurrency:
