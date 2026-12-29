@@ -18,6 +18,14 @@ setup() {
   [ "$(readlink "$UNIT_DIR/appbox-update.timer")" = "$REPO/host/appbox-update.timer" ]
 }
 
+@test "the linked service leaves a box it started running when the run ends" {
+  run_install
+  [ "$status" -eq 0 ]
+  # systemd's default (control-group) would stop the box, and any app opened in
+  # it during the run, as soon as the oneshot finishes.
+  grep -qx 'KillMode=process' "$UNIT_DIR/appbox-update.service"
+}
+
 @test "honours XDG_CONFIG_HOME for the unit directory" {
   export XDG_CONFIG_HOME="$SANDBOX/xdg-config"
   run_install
