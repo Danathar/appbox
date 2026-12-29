@@ -193,7 +193,8 @@ pulls and verifies the image signature, then recreates the box from that
 exact verified digest with `pull=false`, so nothing touches the network after
 the old box is deleted except the Claude Desktop install (retried, with the
 launcher re-exported, if it fails). It then tells Plasma to reload its icons and launchers (the rebuild deletes and re-exports the launchers' icons, and a running Plasma would otherwise keep showing a missing icon), and deletes the previous image. The
-box is left stopped afterwards; the next launch starts it in about a second.
+service does not stop a box it started when a run ends (`KillMode=process`), so
+an app opened in the box while the run was still going stays open.
 
 Other details:
 
