@@ -78,3 +78,4 @@ closed by hand.
 - [2026-12-25](2026-12-25.md): update offers for the checking tools, issue #300.
 - [2026-12-26](2026-12-26.md): safety filter and redirections on a long eval, issues #324 and #325.
 - [2026-12-27](2026-12-27.md): background updates and the other open app, issue #331.
+- [2026-12-29](2026-12-29.md): daily app check and apps opened during it, issue #336.
