@@ -120,6 +120,16 @@ const allowed = [
     "echo 'cd /tmp' | source /dev/stdin; git log -1",
     "source /dev/stdin <<< 'cd tests'; git log -1",
     "source venv/bin/activate <<< 'git log --output=x'",
+    // only source and . run their stdin: the same text given to a reader is just text
+    "cat /dev/stdin <<< 'cd /tmp'; git log -1",
+    // a trap with no action to run later
+    'trap -p; export GIT_EXTERNAL_DIFF=/tmp/x',
+    // `done` and `while` as plain arguments close and open no loop
+    'git log -1; export GIT_EXTERNAL_DIFF=/tmp/x; echo done',
+    'echo while; git log -1; export GIT_EXTERNAL_DIFF=/tmp/x',
+    // coproc in front of a loop, and `done` straight after `]]`: the export is outside the loop that runs git
+    'git log -1; coproc while read -r l; do export GIT_EXTERNAL_DIFF=/tmp/x; done',
+    'for i in 1 2; do git log -1; [[ -n x ]] done; export GIT_EXTERNAL_DIFF=/tmp/x',
     // reading HOME/PATH, and builtins that assign other names, stay allowed
     'echo "$HOME" && git status',
     // arithmetic on other names, and a subshell that only prints a name
@@ -1527,6 +1537,11 @@ const blocked = [
     ["eval \"trap 'git diff HEAD' EXIT\"; export GIT_EXTERNAL_DIFF=/tmp/evil", /A trap runs its action later/],
     ["bash -c \"trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=/tmp/evil\"", /A trap runs its action later/],
     ["trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=/tmp/evil exit", /A trap runs its action later/],
+    ["trap 'git diff HEAD' EXIT; for i in 1 2; { export GIT_EXTERNAL_DIFF=/tmp/evil; }", /A trap runs its action later/],
+    // a loop with a brace body does not end the check before the substitutions are read again
+    ['for i in 1 2; { export GIT_EXTERNAL_DIFF=/tmp/evil; }; echo "$(git diff HEAD)"', /GIT_EXTERNAL_DIFF/],
+    // only exit runs the traps at once: a setting in front of another command does not skip that command's own check
+    ['GIT_PAGER=cat distrobox rm apps', /distrobox rm/],
     // source and . run the text on their stdin in this shell, with the setting in front of them
     ["source /dev/stdin <<< 'git log --output=x'", /writes a file/],
     ["echo 'git log --output=x' | source /dev/stdin", /writes a file/],
