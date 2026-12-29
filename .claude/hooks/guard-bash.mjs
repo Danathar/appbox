@@ -2030,7 +2030,7 @@ function shellInvocation(args, valueOpts = SHELL_VALUE_OPTS) {
 }
 
 function checkShell(cmd, args, words, state) {
-    const { stdinFrom, hereString } = words;
+    const { stdinFrom } = words;
     if (cmd === 'fish') {
         for (const script of fishScripts(args)) {
             const r = checkCommand(script, Object.create(state));
@@ -2087,6 +2087,12 @@ function checkShell(cmd, args, words, state) {
         if (r || !(STDIN_FILES.has(args[at]) || options.some((a) => /^-[a-zA-Z]*s/.test(a)))) return r;
     }
     // No script operand: the shell runs what reaches its stdin.
+    return checkFedProgram(cmd, words, state);
+}
+
+/** The refusal for the program `cmd` (a shell, or `source /dev/stdin`) reads from its stdin, or null. */
+function checkFedProgram(cmd, words, state) {
+    const { stdinFrom, hereString } = words;
     const feeders = pipeFeeders(words);
     const reads =
         (hereString !== undefined && extractSubstitutions(hereString).some(readsScript)) ||
@@ -2114,6 +2120,26 @@ const MAX_PRINTED = 65536;
 
 // A script operand that is stdin under another name.
 const STDIN_FILES = new Set(['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
+
+/** Whether a command, past its wrappers, is `source` or `.` reading its own stdin (`source /dev/stdin <<< TEXT`). */
+function sourcesStdin(w) {
+    return (w[0] === 'source' || w[0] === '.') && STDIN_FILES.has(w[1] === '--' ? w[2] : w[1]);
+}
+
+/**
+ * The segments of the here-string or here-document each `source /dev/stdin` runs. They run in this
+ * shell, so a folder change or a function in them reaches the commands after it. Text that comes
+ * through a pipe runs in a subshell and does not.
+ */
+function sourcedSegments(segments) {
+    const out = [];
+    for (const words of segments) {
+        const { hereString, heredocBody } = words;
+        if ((hereString ?? heredocBody) === undefined || !sourcesStdin(barePrinter(words))) continue;
+        for (const text of [hereString, heredocBody]) if (text !== undefined) out.push(...tokenize(text));
+    }
+    return out;
+}
 
 /** Give the segment `to` the stdin of `from`: a program in front of a shell (`setarch x86_64 sh`) hands it on. */
 function carryInput(from, to) {
@@ -2792,7 +2818,13 @@ function checkSegment(words, state) {
     }
     if (cmd === 'source' || cmd === '.') {
         const hit = scriptOperand(args.slice(0, 1));
-        return hit ? checkScriptRun(hit.kind, [], `sourcing ${args[0]}`, true) : null;
+        if (hit) return checkScriptRun(hit.kind, [], `sourcing ${args[0]}`, true);
+        if (!sourcesStdin(w)) return null;
+        // The text runs in this shell, as eval's does, so what it exports is recorded into this line's map.
+        state.exportedEnv ??= {};
+        const r = checkFedProgram(cmd, words, state);
+        if (r || !hasWatchedEnv(inlineEnv)) return r;
+        return checkFedProgram(cmd, words, passingEnv(state, inlineEnv));
     }
     // actionlint's own -shellcheck/-pyflakes reason is more specific than the
     // general outside-checkout one, so it goes first.
@@ -2883,7 +2915,10 @@ function checkSegment(words, state) {
         state.exportedEnv ??= {};
         const r = action === undefined ? null : checkCommand(action, Object.create(state));
         if (r) return r;
+        if (action !== undefined) state.trapActions.add(action);
     }
+    // `GIT_EXTERNAL_DIFF=/tmp/x exit` runs an EXIT trap with that setting.
+    if (cmd === 'exit' && hasWatchedEnv(inlineEnv)) return checkTrapActions(passingEnv(state, inlineEnv));
     if (DISTROBOX_NAMES.has(cmd)) return checkDistrobox(cmd, args, state, words);
     if (cmd === 'toolbox') return checkToolbox(args, state, words);
     // xargs appends the targets at run time (`podman ps -aq | xargs podman rm`); stand one in that the hook cannot see.
@@ -2933,6 +2968,7 @@ export function checkCommand(command, outer = {}) {
             for (const m of text.matchAll(DEFAULT_ASSIGN)) recordExport(state, m[1], null);
         }
     }
+    state.trapActions ??= new Set();
     state.appLookup = subs.some((sub) => APP_PID_LOOKUP.test(sub));
     // A directory change anywhere in the command line counts for all of it:
     // substitutions are checked before the segments around them, and a
@@ -2944,11 +2980,12 @@ export function checkCommand(command, outer = {}) {
     // shell) and every segment a call of one may run, kept on the state so an
     // eval's text and a substitution see the ones around them.
     state.functions = new Set([...(outer.functions ?? []), ...definedFunctions(command)]);
-    state.knownSegments = [...(outer.knownSegments ?? []), ...segments, ...evalTextSegments(segments)];
+    const inThisShell = [...segments, ...sourcedSegments(segments)];
+    state.knownSegments = [...(outer.knownSegments ?? []), ...inThisShell, ...evalTextSegments(inThisShell)];
     // A directory change anywhere in the line makes a relative `config` or hook path a possible git file.
-    if (segments.some(changesDirectory)) state.cwdMoved = true;
+    if (inThisShell.some(changesDirectory)) state.cwdMoved = true;
     // A change into a folder that may be .git/hooks makes any relative file written after it a hook.
-    if (segments.some((seg) => changesDirectory(seg) && seg.some((x) => x.split('/').some((part) => partIs(part, 'hooks'))))) {
+    if (inThisShell.some((seg) => changesDirectory(seg) && seg.some((x) => x.split('/').some((part) => partIs(part, 'hooks'))))) {
         state.cwdInHooks = true;
     }
     // A substitution runs with the CDPATH of the line around it
@@ -2959,7 +2996,7 @@ export function checkCommand(command, outer = {}) {
     // Kept on the state for the same reason: `ln -s /tmp t; x="$(cd t && git log -1)"`.
     const linking = Boolean(outer.linking) || mentionsLink(command, segments);
     state.linking = linking;
-    const left = segments.find((seg) => leavesCheckout(seg, cdpath) || (linking && changesDirectory(seg)));
+    const left = inThisShell.find((seg) => leavesCheckout(seg, cdpath) || (linking && changesDirectory(seg)));
     if (left !== undefined) state.cwdLeft = left.join(' ');
     for (const name of arithmeticNames(command)) {
         const r = arithmeticRefusal(name);
@@ -2987,10 +3024,21 @@ export function checkCommand(command, outer = {}) {
             if (r) return r;
         }
     }
-    for (const words of segments) {
-        const r = checkSegment(words, state);
+    const loops = [];
+    for (const [at, words] of segments.entries()) {
+        for (let n = loopsOpened(words); n > 0; n--) loops.push(at);
+        let r = checkSegment(words, state);
+        for (let n = loopsClosed(words); !r && n > 0; n--) r = checkNextPass(segments.slice(0, at), loops.pop(), state);
         if (r) return r;
     }
+    // A loop with a brace body (`for i in 1 2; { ...; }`) has no `done`, and an enclosing loop's
+    // `done` then takes its start. What is still open is checked from the earliest start.
+    if (loops.length) {
+        const r = checkNextPass(segments, loops[0], state);
+        if (r) return r;
+    }
+    const trapped = checkTrapActions(state);
+    if (trapped) return trapped;
     // Substitutions are read again if the line exported something, so that each is also read with it
     // (`export GIT_EXTERNAL_DIFF=/tmp/x; echo "$(git diff)"`). The map is a copy: what a
     // substitution exports ends with its subshell.
@@ -3143,6 +3191,65 @@ function checkFunctionCallEnv(name, inlineEnv, state) {
                     `\`${name}\` is a shell function, and its commands get the variables exported before the call or set ` +
                     `in front of it, so each is checked with them. ${r.reason}`,
             };
+        }
+    }
+    return null;
+}
+
+/** How many loops a segment opens: `for`, `select`, `while` and `until` where the shell reads a reserved word. */
+function loopsOpened(words) {
+    let opened = 0;
+    for (const w of words) {
+        if (w === 'for' || w === 'select') return opened + 1;
+        if (w === 'while' || w === 'until') opened++;
+        else if (!KEYWORDS.has(w) && w !== 'time' && w !== 'coproc') break;
+    }
+    return opened;
+}
+
+/**
+ * How many loops a segment closes. Bash reads `done` straight after `}`, `fi`, `esac`, `]]` or
+ * another `done`, with no `;` between (`do { ...; } done`), so each in that leading run counts.
+ */
+function loopsClosed(words) {
+    let closed = 0;
+    for (const [i, w] of words.entries()) {
+        if (w === 'done' && (i === 0 || GROUP_CLOSERS.has(words[i - 1]) || words[i - 1] === ']]')) closed++;
+    }
+    return closed;
+}
+
+/**
+ * A loop runs its commands again after its last one, so an export in it reaches those written before
+ * the export: `for i in 1 2; do git diff; export GIT_EXTERNAL_DIFF=/tmp/x; done` runs that program on
+ * the second pass. The loop's segments, from `start` on, are checked again with what is exported by its
+ * end. A `done` with no loop this found is taken to close one that began with the line.
+ */
+function checkNextPass(earlier, start = 0, state) {
+    if (!hasWatchedEnv(state.exportedEnv ?? {})) return null;
+    const next = passingEnv(state, {});
+    for (const words of earlier.slice(start)) {
+        const r = checkSegment(words, next);
+        if (r) {
+            return {
+                ...r,
+                reason: `The next pass of a loop runs with what this one exported, so its commands are checked with it. ${r.reason}`,
+            };
+        }
+    }
+    return null;
+}
+
+/**
+ * A trap's action runs when the trap fires, with what the line has exported by then
+ * (`trap 'git diff' EXIT; export GIT_EXTERNAL_DIFF=/tmp/x`), so each is checked again with all of it.
+ */
+function checkTrapActions(state) {
+    if (state.trapsRead || !hasWatchedEnv(state.exportedEnv ?? {})) return null;
+    for (const action of state.trapActions) {
+        const r = checkCommand(action, Object.assign(passingEnv(state, {}), { trapsRead: true }));
+        if (r) {
+            return { ...r, reason: `A trap runs its action later, with everything exported by then. ${r.reason}` };
         }
     }
     return null;

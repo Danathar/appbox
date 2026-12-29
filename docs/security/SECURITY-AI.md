@@ -192,6 +192,9 @@ features is blocked.
   away: a command substitution or a function call after `export`, and a shell,
   an `eval` or a function call with the setting written in front of it
   (`GIT_EXTERNAL_DIFF=/tmp/x bash -c 'git diff'`).
+  The body of a loop and the action of a `trap` run after what is written below
+  them, so an export there is refused too
+  (`for i in 1 2; do git diff; export GIT_EXTERNAL_DIFF=/tmp/x; done`).
   A risky value once exported on a line stays in effect for the rest of it: a
   later harmless export, also in a subshell or child shell, does not clear it.
   Assigning `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` or `BASH_ENV` is refused
@@ -283,8 +286,9 @@ The shared refusal tests record known gaps: ordinary brace expansion of
 operands is not refused, and a write by redirection is refused for a git
 command, not for every program. Text that reaches a shell another way is not
 read either: from a file or another program's output, through
-`source /dev/stdin` or `bash <(echo ...)`, or piped into a group
-(`echo '...' | { true; bash; }`). The hook is a mistake-catching aid, not a sandbox; follow the
+`source <(echo ...)` or `bash <(echo ...)`, or piped into a group
+(`echo '...' | { true; bash; }`). Text that `echo`, `printf`, a here-string or
+a here-document gives to `source /dev/stdin` is read. The hook is a mistake-catching aid, not a sandbox; follow the
 agent rules even when a command passes it.
 
 ## 2. Secrets
