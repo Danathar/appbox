@@ -69,6 +69,8 @@ jobs:
 // Built at run time so this file never contains the literal it tests for.
 const PRIVATE_HEADER = ['-----BEGIN', 'ENCRYPTED SIGSTORE PRIVATE', 'KEY-----'].join(' ');
 const GH_TOKEN = 'ghp' + '_' + 'A'.repeat(36);
+const GH_FINE_TOKEN = 'github' + '_pat_' + 'A'.repeat(82);
+const ANTHROPIC_KEY = 'sk' + '-ant-' + 'A'.repeat(40);
 
 /** A temp tree with the real policy inputs, then `files` on top (null deletes). */
 function fixture(files = {}) {
@@ -340,6 +342,44 @@ test('workflows: an expression in a multi-line run body is caught', () => {
     assert.ok(has(vs, /t\.yml:14: /), vs.join('\n'));
 });
 
+test('workflows: a blank line does not end the top-level permissions or on: block', () => {
+    const perms = GOOD_WF.replace('permissions: {}', 'permissions:\n  issues: read\n\n  contents: write');
+    assert.ok(has(wf(perms), /top-level permissions grant write \("contents: write"\)/));
+    const on = GOOD_WF.replace('on:\n  pull_request:', 'on:\n  push:\n\n  pull_request_target:').replace(
+        'run: echo hi',
+        'run: git checkout ${{ github.event.pull_request.head.sha }}',
+    );
+    assert.ok(has(wf(on), /references the PR head/));
+});
+
+test('workflows: a run script ends where the next key of its step starts', () => {
+    const body = GOOD_WF.replace(
+        '      - run: echo hi',
+        '      - run: echo "$TITLE"\n        env:\n          TITLE: ${{ github.event.issue.title }}',
+    );
+    assert.deepEqual(wf(body), []);
+});
+
+test('workflows: the merge commit of a pull request is PR code too', () => {
+    const body = GOOD_WF.replace('  pull_request:', '  pull_request_target:').replace(
+        '      - run: echo hi',
+        '      - env:\n          REF: ${{ github.event.pull_request.merge_commit_sha }}\n        run: git checkout "$REF"',
+    );
+    assert.ok(has(wf(body), /references the PR head/));
+});
+
+test('workflows: a .yaml file is checked like a .yml file', () => {
+    const body = GOOD_WF.replace('permissions: {}\n', '').replace('run: echo hi', 'run: podman login --password "$TOKEN" ghcr.io');
+    const vs = run({ '.github/workflows/t.yaml': body });
+    assert.ok(has(vs, /t\.yaml: no top-level "permissions:"/), vs.join('\n'));
+    assert.ok(has(vs, /t\.yaml:\d+: secret on a command line/), vs.join('\n'));
+});
+
+test('workflows: the build-appbox exception does not cover a file without jobs', () => {
+    const vs = run({ '.github/workflows/build-appbox.yml': 'name: empty\non:\n  push:\n' });
+    assert.ok(has(vs, /listed in jobPermissionsSuffice but has no jobs/), vs.join('\n'));
+});
+
 // ------------------------------------------------ shared regression corpus
 //
 // policies/check-policies-corpus.json is the one table every copy of this
@@ -514,6 +554,27 @@ test('secret-argv: push-to-registry without a password input passes', () => {
     assert.deepEqual(inputs.map((x) => x.name), ['image', 'registry']);
 });
 
+test('secret-argv: a password input is found wherever with: stands in the step', () => {
+    const uses = `uses: redhat-actions/push-to-registry@${SHA} # v3.0.1`;
+    const pass = 'password: ${{ secrets.GITHUB_TOKEN }}';
+    for (const step of [
+        `      - name: push\n        with:\n          ${pass}\n        ${uses}`,
+        `      - with:\n          ${pass}\n        ${uses}`,
+        `      - name: push\n        ${uses}\n        with:\n          image: x\n\n          ${pass}`,
+    ]) {
+        const vs = wf(GOOD_WF.replace('      - run: echo hi', () => step));
+        assert.ok(has(vs, /secret on a command line \(password: /), `${step}\n${vs.join('\n')}`);
+    }
+});
+
+test('secret-argv: only the run script itself is a command line', () => {
+    const body = GOOD_WF.replace(
+        '      - run: echo hi',
+        '      - run: ./login.sh\n        env:\n          NOTE: use --password $TOKEN',
+    );
+    assert.deepEqual(wf(body), []);
+});
+
 // --------------------------------------------------------- image safety
 
 test('image: claude-desktop in the package list fails, a comment does not', () => {
@@ -608,6 +669,43 @@ test('image: options that disable verification fail, in code but not in comments
     }
 });
 
+test('image: every way of disabling verification fails, in every file that fetches something', () => {
+    const forbidden = (rel, line) => {
+        const re = new RegExp(`^${rel.replace(/\./g, '\\.')}:\\d+: forbidden option`);
+        const vs = run({ [rel]: read(rel) + `\n${line}\n` });
+        assert.ok(has(vs, re), `${rel}: ${line}\n${vs.join('\n')}`);
+    };
+    for (const line of [
+        'echo \'Acquire::AllowInsecureRepositories "true";\' > /etc/apt/apt.conf.d/99x',
+        'apt-get update --allow-insecure-repositories',
+        'cosign verify --allow-insecure-registry --key k img',
+        'wget --no-check-certificate https://x',
+    ]) {
+        forbidden('scripts/appbox.sh', line);
+    }
+    for (const rel of [
+        'scripts/claude-desktop-sync',
+        'scripts/appbox-launch',
+        'scripts/appbox-make-launchers',
+        'ContainerFiles/appbox',
+        'host/install',
+        '.github/workflows/build-appbox.yml',
+    ]) {
+        forbidden(rel, 'curl --insecure -o /tmp/k https://x');
+    }
+});
+
+test('image: the build workflow must build and push, and the not-installed guard must fail the build', () => {
+    const b = '.github/workflows/build-appbox.yml';
+    const noBuild = edit(b, 'uses: redhat-actions/buildah-build@', 'uses: someone/else@');
+    assert.ok(has(run({ [b]: noBuild }), /"build-signing": the image build is missing/));
+    const noPush = edit(b, 'uses: redhat-actions/push-to-registry@', 'uses: someone/else@');
+    assert.ok(has(run({ [b]: noPush }), /"build-signing": the push to ghcr\.io is missing/));
+    const sh = 'scripts/appbox.sh';
+    const warnOnly = edit(sh, 'must not be installed in the image" >&2\n    exit 1', 'must not be installed in the image" >&2');
+    assert.ok(has(run({ [sh]: warnOnly }), /"image-no-proprietary": the build failing on that check is (missing|out of order)/));
+});
+
 test('image: the build must verify the base, build, push, sign and verify, in that order', () => {
     const b = '.github/workflows/build-appbox.yml';
     const noSign = read(b).replace(/cosign sign /, 'echo skip ');
@@ -679,6 +777,30 @@ test('host: the updater must pull, verify, re-check, pin and recreate in order',
     assert.ok(has(run({ [h]: noRecheck }), /"host-rebuild": .*out of order/));
 });
 
+test('host: a rebuild must pull the image, use the verified digest and recreate the box', () => {
+    const h = 'host/appbox-update';
+    for (const [from, to, re] of [
+        ['podman pull -q "${image}"', 'true "${image}"', /"host-rebuild": pulling the image is missing/],
+        ['s|^image=.*|image=${pinned}|', 's|^image=.*|image=${image}|', /"host-rebuild": recreating from the verified digest is missing/],
+        ['if ! distrobox assemble create --replace --file', 'if ! true --file', /"host-rebuild": the recreate itself is (missing|out of order)/],
+    ]) {
+        const vs = run({ [h]: edit(h, from, to) });
+        assert.ok(has(vs, re), `${from}\n${vs.join('\n')}`);
+    }
+});
+
+test('host: a rebuild may not start before the is-an-app-open check', () => {
+    const h = 'host/appbox-update';
+    const check = 'if running="$(app_running_in_box)"; then';
+    const noCheck = edit(h, check, 'if false; then');
+    assert.ok(has(run({ [h]: noCheck }), /"host-main": the is-an-app-open check before a rebuild is (missing|out of order)/));
+    const call = '        wait_for_network\n        rebuild_box\n';
+    const body = edit(h, call, '        wait_for_network\n');
+    const early = body.replace(check, () => `rebuild_box\n    ${check}`);
+    assert.notEqual(early, body, 'fixture edit did not apply');
+    assert.ok(has(run({ [h]: early }), /"host-main": the rebuild call is out of order/));
+});
+
 test('host: in-place upgrades must check that the app is closed first', () => {
     const h = 'host/appbox-update';
     // The check that guards the install is the one under the launcher's lock,
@@ -700,6 +822,11 @@ test('init hook: never upgrade, always end with exit 0, no errexit', () => {
     assert.ok(has(run({ [k]: edit(k, '\nexit 0', '\nexit 1') }), /last command must be "exit 0"/));
     assert.ok(has(run({ [k]: edit(k, '\nexit 0', '\nexit 0\ntrue') }), /last command must be "exit 0"/));
     assert.ok(has(run({ [k]: edit(k, '#!/bin/sh\n', '#!/bin/sh\nset -eu\n') }), /would let one failed command abort/));
+    assert.ok(has(run({ [k]: edit(k, '#!/bin/sh\n', '#!/bin/sh\nset -o errexit\n') }), /would let one failed command abort/));
+    const m = 'scripts/appbox-make-launchers';
+    for (const opt of ['set -e', 'set -o errexit']) {
+        assert.ok(has(run({ [m]: edit(m, '#!/bin/bash\n', `#!/bin/bash\n${opt}\n`) }), /make-launchers:2: .*would let one failed command abort/), opt);
+    }
 });
 
 test('trust chain: public keys must exist and be public keys', () => {
@@ -718,6 +845,28 @@ test('repo-target: governance docs need -R Danathar/appbox on gh writes', () => 
     assert.deepEqual(run({ [f]: 'gh pr create --repo=Danathar/appbox\n' }), []);
     assert.deepEqual(run({ [f]: 'gh pr create \\\n  -R Danathar/appbox\n' }), []);
     assert.deepEqual(run({ [f]: 'gh pr list\ngh run view 1 --log-failed\n' }), []);
+});
+
+test('repo-target: every governance doc needs -R, not only the runbook', () => {
+    for (const f of [
+        'docs/multi-agent.md',
+        'docs/quality.md',
+        'docs/review-rubric.md',
+        'docs/strategy.md',
+        'docs/security/SECURITY-AI.md',
+        'docs/reflections/2026-12.md',
+        'policies/README.md',
+    ]) {
+        assert.ok(has(run({ [f]: 'gh pr create --base main\n' }), /without -R Danathar\/appbox/), f);
+    }
+    const tiers = 'docs/risk-tiers.md';
+    assert.ok(has(run({ [tiers]: read(tiers) + '\ngh pr create --base main\n' }), /without -R Danathar\/appbox/));
+});
+
+test('repo-target: agent instructions, templates and .yaml workflows are scanned too', () => {
+    for (const f of ['.github/pull_request_template.md', '.github/workflows/t.yaml', '.claude/skills/x/SKILL.md', '.cursor/rules/x.mdc', 'policies/x.md']) {
+        assert.ok(has(run({ [f]: 'gh issue create -R someone/else --title x\n' }), /names another repository/), f);
+    }
 });
 
 test('repo-target: a lookalike repository is not this one', () => {
@@ -749,7 +898,21 @@ test('repo-target: workflows may not point GH_REPO at another repository', () =>
 // ------------------------------------------------------------ no secrets
 
 test('no-secrets: secret-looking files fail', () => {
-    for (const f of ['cosign.key', 'keys/cosign.key', '.env', 'hosts/.env.local', 'id_ed25519', 'x/server.key']) {
+    for (const f of [
+        'cosign.key',
+        'keys/cosign.key',
+        '.env',
+        'hosts/.env.local',
+        'id_rsa',
+        'x/id_ecdsa',
+        'id_ed25519',
+        'x/server.key',
+        'x/a.p12',
+        'x/a.pfx',
+        'x/a.jks',
+        '.netrc',
+        'x/kubeconfig',
+    ]) {
         assert.ok(has(run({ [f]: 'x\n' }), new RegExp(`${f.replace(/\./g, '\\.')}: secret-looking file`)), f);
     }
     assert.deepEqual(run({ 'hosts/example.env': 'APPBOX_MAX_AGE_DAYS=7\n' }), []);
@@ -759,7 +922,11 @@ test('no-secrets: private key or token content fails, and the message carries on
     const vs = run({ 'docs/notes.md': `${PRIVATE_HEADER}\nsecretbody\n` });
     assert.ok(has(vs, /docs\/notes\.md: contains private key material/));
     assert.ok(!vs.join('\n').includes('secretbody'));
-    assert.ok(has(run({ 'x.txt': `token=${GH_TOKEN}\n` }), /x\.txt: contains/));
+    for (const token of [GH_TOKEN, GH_FINE_TOKEN, ANTHROPIC_KEY]) {
+        const found = run({ 'x.txt': `token=${token}\n` });
+        assert.ok(has(found, /x\.txt: contains/), token.slice(0, 10));
+        assert.ok(!found.join('\n').includes(token));
+    }
 });
 
 test('no-secrets: a public key is fine', () => {
@@ -835,7 +1002,12 @@ test('floor: dropping a required sequence, init hook or public key fails', () =>
         [(o) => (o.initHooks = []), /initHooks must include "scripts\/claude-desktop-sync"/],
         [(o) => (o.initHooks = o.initHooks.filter((h) => h.file !== 'scripts/appbox-make-launchers')), /initHooks must include "scripts\/appbox-make-launchers"/],
         [(o) => (o.publicKeys = []), /publicKeys must include "cosign\.pub"/],
+        [(o) => (o.requiredSequences = o.requiredSequences.filter((s) => s.name !== 'host-rebuild')), /requiredSequences must include "host-rebuild"/],
+        [(o) => (o.requiredSequences = o.requiredSequences.filter((s) => s.name !== 'image-no-proprietary')), /requiredSequences must include "image-no-proprietary"/],
+        [(o) => (o.publicKeys = o.publicKeys.filter((k) => k.file === 'cosign.pub')), /publicKeys must include "keys\/ublue-os-toolboxes\.pub"/],
+        [(o) => (o.packageLists = []), /packageLists must include "packages\/appbox\.packages"/],
         [(o) => (o.imageBuildFiles = ['scripts/appbox.sh']), /imageBuildFiles must include "ContainerFiles\/appbox"/],
+        [(o) => (o.imageBuildFiles = ['ContainerFiles/appbox']), /imageBuildFiles must include "scripts\/appbox\.sh"/],
     ]) {
         assert.ok(has(run({ [p]: editJson(p, fn) }), re), re.source);
     }
@@ -865,6 +1037,9 @@ test('floor: moving a Tier 2 path out of the top tier fails even when doc and JS
 });
 
 test('floor: lists every Tier 2 path named in the brief', () => {
+    for (const p of ['hosts/**', 'distrobox.ini', 'ContainerFiles/**', 'scripts/appbox.sh', 'scripts/claude-desktop-sync', 'packages/**', 'keys/**']) {
+        assert.ok(FLOOR.tier2Paths.includes(p), p);
+    }
     for (const p of ['host/**', 'scripts/appbox-launch', 'scripts/appbox-make-launchers', 'cosign.pub', '.github/workflows/build-appbox.yml', '.claude/hooks/**']) {
         assert.ok(FLOOR.tier2Paths.includes(p), p);
     }
@@ -897,6 +1072,26 @@ test('a missing guarded file is a violation, not a pass', () => {
     for (const f of ['scripts/appbox.sh', 'host/appbox-update', 'scripts/claude-desktop-sync', 'packages/appbox.packages']) {
         assert.ok(has(run({ [f]: null }), new RegExp(`${f.replace(/\./g, '\\.')}: missing`)), f);
     }
+});
+
+test('a missing guarded file is reported by every policy that reads it', () => {
+    const missing = (f) => run({ [f]: null }).filter((v) => v.startsWith(`${f}: missing`)).sort();
+    // Twice: once as a build script, once as a file with forbidden options.
+    assert.deepEqual(missing('ContainerFiles/appbox'), [
+        'ContainerFiles/appbox: missing (image-safety policy cannot be checked)',
+        'ContainerFiles/appbox: missing (image-safety policy cannot be checked)',
+    ]);
+    assert.deepEqual(missing('scripts/claude-desktop-sync'), [
+        'scripts/claude-desktop-sync: missing (image-safety policy cannot be checked)',
+        'scripts/claude-desktop-sync: missing (init-hook policy cannot be checked)',
+    ]);
+    assert.ok(has(missing('.github/workflows/build-appbox.yml'), /required sequence "build-signing" cannot be checked/));
+});
+
+test('risk-tier drift is part of the combined result the policy-check job reads', () => {
+    const doc = edit('docs/risk-tiers.md', '`host/**`, ', '');
+    const vs = run({ 'docs/risk-tiers.md': doc });
+    assert.deepEqual(vs, ['docs/risk-tiers.md: tier 2 paths: "host/**" is in risk-config.json but not in the table']);
 });
 
 test('invalid JSON is reported and the other policies still run', () => {
