@@ -293,9 +293,10 @@ cosign verify --key cosign.pub ghcr.io/danathar/appbox:latest
 ```
 
 `cosign.pub` is in this repo. The private key is the `SIGNING_SECRET`
-repository secret. CI also verifies its own signature after signing, moves
-`latest` to the new image only once that passes, and
-verifies ublue's signature on the base image before building.
+secret of the `production-signing` GitHub environment, which only `main` can
+use. CI also verifies its own signature after signing, moves `latest` to the
+new image only once that passes, and verifies ublue's signature on the base
+image before building.
 
 ## Feedback and contributing
 

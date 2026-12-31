@@ -58,13 +58,13 @@ own permissions; a stolen GitHub token used to push to `main`.
 
 ### 1.1 The trust chain
 
-| Piece                         | Where it lives                                                  | What it protects                                                                   |
-| ----------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `keys/ublue-os-toolboxes.pub` | in the repository                                               | CI refuses to build on a base image ublue did not sign                             |
-| `cosign.pub`                  | in the repository                                               | every machine verifies the pulled image against it before recreating the box       |
-| cosign private key            | `SIGNING_SECRET` repository secret, and the owner's own machine | signing each pushed image; anyone with it can sign an image machines will accept   |
-| vendor key fingerprints       | `fetch_key` calls in `scripts/appbox.sh`                        | the Signal and Anthropic apt repositories                                          |
-| `main` itself                 | the branch                                                      | the update script, ini and settings every machine runs; not signed (see section 7) |
+| Piece                         | Where it lives                                                                                      | What it protects                                                                   |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `keys/ublue-os-toolboxes.pub` | in the repository                                                                                   | CI refuses to build on a base image ublue did not sign                             |
+| `cosign.pub`                  | in the repository                                                                                   | every machine verifies the pulled image against it before recreating the box       |
+| cosign private key            | `SIGNING_SECRET` in the `production-signing` environment (`main` only), and the owner's own machine | signing each pushed image; anyone with it can sign an image machines will accept   |
+| vendor key fingerprints       | `fetch_key` calls in `scripts/appbox.sh`                                                            | the Signal and Anthropic apt repositories                                          |
+| `main` itself                 | the branch                                                                                          | the update script, ini and settings every machine runs; not signed (see section 7) |
 
 Rules that follow from it:
 
@@ -296,7 +296,8 @@ agent rules even when a command passes it.
 Agents never read, print, log, commit, paste or send to a model:
 
 - the cosign private key (`~/.config/appbox-signing/cosign.key` on the
-  owner's machine, and the `SIGNING_SECRET` repository secret). It is
+  owner's machine, and the `SIGNING_SECRET` secret of the
+  `production-signing` environment). It is
   encrypted with an empty password, so the file on disk is the key;
 - `.env` files, SSH keys, `~/.config/gh`, tokens, and any key a workflow
   uses to call a model (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`);
@@ -305,7 +306,7 @@ Agents never read, print, log, commit, paste or send to a model:
 Check a key without reading it: `test -f`, `ls -l`, or derive its public
 half (`cosign public-key --key cosign.key`) and compare with `cosign.pub`.
 Set a secret with redirection, never with the value on the command line:
-`gh secret set SIGNING_SECRET -R Danathar/appbox < cosign.key`.
+`gh secret set SIGNING_SECRET --env production-signing -R Danathar/appbox < cosign.key`.
 `policies/no-secrets.json` fails the build if a private key or secret file
 is committed. If a secret reaches a commit, issue, log or prompt, stop and
 tell the owner so it can be rotated; deleting the commit does not undo the

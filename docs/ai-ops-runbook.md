@@ -221,9 +221,9 @@ credential the AI workflows use, and the owner's own tokens.
 
 1. **Revoke or rotate first**, before cleaning anything up. For the signing
    key: generate a new pair on the owner's machine, set it with
-   `gh secret set SIGNING_SECRET -R Danathar/appbox < cosign.key` (never with
-   the value on the command line), commit the new `cosign.pub`, and let CI
-   re-sign. Machines get the new public key through self-update. This is a
+   `gh secret set SIGNING_SECRET --env production-signing -R Danathar/appbox < cosign.key`
+   (never with the value on the command line), commit the new `cosign.pub`, and
+   let CI re-sign. Machines get the new public key through self-update. This is a
    Tier 2 change; put `hold` on any other pull request touching keys.
 2. Turn off the workflow that used it until a new one is set.
 3. Remove it from the visible surface. A revert does not remove it from

@@ -23,8 +23,9 @@ order within each section. Tick items off or delete them as they are done.
 
 - [ ] **Back up the cosign private key.** It exists only at
   `~/.config/appbox-signing/cosign.key` on aurora-think (and in the
-  write-only `SIGNING_SECRET`). Put a copy in a password manager. If it is
-  lost or leaked: generate a new pair, `gh secret set SIGNING_SECRET`,
+  write-only `SIGNING_SECRET` of the `production-signing` environment). Put
+  a copy in a password manager. If it is lost or leaked: generate a new pair,
+  `gh secret set SIGNING_SECRET --env production-signing -R Danathar/appbox < cosign.key`,
   commit the new `cosign.pub`, and let CI re-sign. Machines pick up the new
   public key through self-update.
 
