@@ -35,8 +35,8 @@ than their size suggests:
 - **The signing keys are the trust root.** `cosign.pub` is what every machine
   checks the image against, and `keys/ublue-os-toolboxes.pub` is what CI
   checks the base image against. Replacing either changes what "signed"
-  means. The private half lives only in the `SIGNING_SECRET` repository
-  secret and on the owner's machine.
+  means. The private half lives only in the `SIGNING_SECRET` secret of the
+  `production-signing` environment (`main` only) and on the owner's machine.
 - **The agent boundary.** `.claude/settings.json` and `.claude/hooks/**`
   decide what an agent may run. An agent that edits them edits its own
   limits.

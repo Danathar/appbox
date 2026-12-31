@@ -37,8 +37,9 @@ learned along the way.
    timer described in the [README](../README.md).
 2. Generated a cosign keypair with an empty password in
    `~/.config/appbox-signing/` (directory mode 700, `cosign.key` mode 600).
-   The private key went into the `SIGNING_SECRET` repo secret; `cosign.pub`
-   is committed.
+   The private key went into `SIGNING_SECRET`, which now lives only in the
+   `production-signing` environment (`main` only, #344); `cosign.pub` is
+   committed.
 3. The first CI run passed. The ghcr package came out public on its own
    (it inherits the repo's visibility through the image source label), and
    `cosign verify --key cosign.pub ghcr.io/danathar/appbox:latest` passes.
@@ -122,7 +123,7 @@ weekly, upgrade closed apps daily, self-update on). Notification state is in
 | --- | --- |
 | `~/claude/appbox` | Repo checkout. The service runs `host/appbox-update` from here, and the script fast-forwards it on every run. This is also where changes are made, so commit and push promptly; uncommitted edits can make the timer's pull fail (it then carries on with the local version). |
 | `~/.config/systemd/user/appbox-update.{service,timer}` | Symlinks into the checkout, made by `host/install`. No drop-in, since the checkout is at the default path. |
-| `~/.config/appbox-signing/cosign.key` | Private signing key. Not in git. Back it up; losing it means generating a new pair and updating `cosign.pub` and `SIGNING_SECRET`. |
+| `~/.config/appbox-signing/cosign.key` | Private signing key. Not in git. Back it up; losing it means generating a new pair and updating `cosign.pub` and `SIGNING_SECRET` (in the `production-signing` environment). |
 | `~/.config/Signal`, `~/.config/Claude` | Live app data, used by the `apps` box. |
 | `~/.local/share/applications/apps-*.desktop` | Exported launchers ("Signal (on apps)", "Claude (on apps)"). |
 

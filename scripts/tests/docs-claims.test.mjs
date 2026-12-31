@@ -102,6 +102,21 @@ test('each audit description names every rule the audit reports', () => {
     }
 });
 
+// The signing key belongs to the production-signing environment, which only
+// main can use. A repository secret is readable from every branch (#344).
+test('no page stores the signing key as a repository secret', () => {
+    const pages = readdirSync(root, { recursive: true })
+        .filter((path) => path.endsWith('.md') && !/(^|\/)(\.git|node_modules)\//.test(path));
+    assert.ok(pages.includes('docs/ai-ops-runbook.md'), 'pages not found');
+    for (const path of pages) {
+        const text = read(path).replace(/\s+/g, ' ');
+        for (const [command] of text.matchAll(/gh secret set SIGNING_SECRET[^`<]*/g)) {
+            assert.match(command, /(--env[ =]|-e )production-signing\b/, `${path}: ${command}`);
+        }
+        assert.doesNotMatch(text, /SIGNING_SECRET`? repo(sitory)? secret/, path);
+    }
+});
+
 test('the runbook table lists exactly the workflow files', () => {
     const listed = tableRows(section('docs/ai-ops-runbook.md', '## Workflows'))
         .map((row) => row[0].match(/^`([^`]+\.ya?ml)`$/)?.[1]).filter(Boolean);

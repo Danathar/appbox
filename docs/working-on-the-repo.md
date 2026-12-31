@@ -161,7 +161,8 @@ git -C ~/claude/appbox status -sb                   # is the checkout behind or 
 
 ## Things you don't need
 
-- The cosign private key. CI signs with the `SIGNING_SECRET` repo secret.
-  The key is only needed to rotate it (see `docs/TODO.md`).
+- The cosign private key. CI signs with `SIGNING_SECRET` from the
+  `production-signing` environment, which only `main` can use. The key
+  is only needed to rotate it (see `docs/TODO.md`).
 - To be on an enrolled machine. Any clone with push access, or GitHub's web
   editor, works.
