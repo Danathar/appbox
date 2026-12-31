@@ -187,6 +187,32 @@ if [ "${apt_ok}" = 1 ]; then
     check "Claude's launcher runs launch for claude-desktop" \
       grep -q "^Exec=${launch} claude-desktop -- " /usr/local/share/applications/com.anthropic.Claude.desktop
 
+    # host/appbox-update and launch find an open app with `pgrep -x PACKAGE`.
+    # If a vendor renamed its program, or started it from a wrapper script, an
+    # open app would look closed and be upgraded or rebuilt under its user.
+    # The kernel names a process after the file it was started from, cut to 15
+    # characters.
+    is_elf() { [ "$(head -c 4 "$1" | tail -c 3)" = ELF ]; }
+    runs_as() {
+      local pkg="$1" programs program path
+      [ "${#pkg}" -le 15 ] || return 1
+      programs="$(dpkg -L "${pkg}" | grep -E '^/usr/share/applications/[^/]+\.desktop$' |
+        xargs -r sed -n 's/^Exec="\{0,1\}\([^" ]*\).*/\1/p' | sort -u)"
+      [ -n "${programs}" ] || return 1
+      for program in ${programs}; do
+        path="$(command -v "${program}")" || return 1
+        # A link's own name, and the name an app that restarts itself gets.
+        [ "$(basename "${path}")" = "${pkg}" ] || return 1
+        path="$(readlink -f "${path}")"
+        [ "$(basename "${path}")" = "${pkg}" ] && is_elf "${path}" || return 1
+      done
+    }
+    guarded_apps="$(sed -n 's/^guarded_apps="\(.*\)"$/\1/p' "${src}/host/appbox-update")"
+    check "host/appbox-update guards some apps" [ -n "${guarded_apps}" ]
+    for app in ${guarded_apps}; do
+      check "${app} runs as a process named ${app}, so an open one is noticed" runs_as "${app}"
+    done
+
     # distrobox assemble exports exactly these paths right after the box's
     # first start, so each must exist once the hook has run.
     exported_apps="$(sed -n 's/^exported_apps=//p' "${src}/distrobox.ini")"
