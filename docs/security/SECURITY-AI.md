@@ -373,8 +373,9 @@ Also:
   hive merges once the required checks `test`, `Coverage gate` and `policy-check`
   pass.
 - Only `build-appbox.yml` holds `packages: write` and reads
-  `SIGNING_SECRET`, and only in steps that skip on pull requests.
-- Pull requests build the image but never push or sign it.
+  `SIGNING_SECRET`, and only in steps that run on `main`.
+- Pull requests, and manual runs on any other branch, build the image but
+  never push or sign it.
 
 ## 6. What agents must never do
 

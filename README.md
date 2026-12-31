@@ -24,7 +24,7 @@ hand-maintaining a pet container. Built with the
 which already carries the distrobox host-integration pieces.
 
 - Image: `ghcr.io/danathar/appbox` (`:latest`, plus a dated tag such as `:20261107` for every build)
-- Built daily, on push to `main`, and on demand (`gh workflow run build-appbox`)
+- Built daily, on a push to `main` that changes the image, and on demand (`gh workflow run build-appbox`)
 - Signed with cosign; see [Verifying the image](#verifying-the-image)
 
 ## Layout

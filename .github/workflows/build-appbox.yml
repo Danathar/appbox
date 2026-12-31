@@ -7,12 +7,17 @@ on:
   push:
     branches:
       - main
-    paths-ignore: # these don't change the image
-      - '**.md'
-      - 'distrobox.ini'
-      - 'host/**'
-      - 'hosts/**'
-      - 'docs/**'
+    paths: # what the image is built from, and what this job reads
+      - 'ContainerFiles/**'
+      - 'scripts/appbox.sh'
+      - 'scripts/appbox-launch'
+      - 'scripts/appbox-make-launchers'
+      - 'scripts/claude-desktop-sync'
+      - 'packages/**'
+      - 'keys/**'
+      - 'cosign.pub'
+      - 'tests/e2e/**'
+      - '.github/workflows/build-appbox.yml'
   schedule:
     - cron: '17 5 * * *' # daily, picks up Ubuntu and Signal updates
 
@@ -30,6 +35,10 @@ jobs:
     name: Build and push image
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    # The signing key belongs in this environment, whose branch rule should
+    # admit only main. A run that does not publish names no environment, so
+    # such a rule does not refuse it.
+    environment: ${{ (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') && 'production-signing' || '' }}
     permissions:
       contents: read
       packages: write
@@ -117,7 +126,7 @@ jobs:
       # command line (--creds), where any process on the runner can read it.
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -128,7 +137,7 @@ jobs:
       # step, once the digest is signed and the signature verifies.
       - name: Push To GHCR
         uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v3.0.1
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         id: push
         with:
           image: ${{ steps.build_image.outputs.image }}
@@ -137,7 +146,7 @@ jobs:
 
       # Sign container
       - name: Sign container image
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           cosign sign -y --key env://COSIGN_PRIVATE_KEY ${{ steps.registry_case.outputs.lowercase }}/${{ matrix.containerfile }}@"${DIGEST}"
         env:
@@ -148,7 +157,7 @@ jobs:
 
       # Catch a signing secret that doesn't match the committed cosign.pub
       - name: Verify signature
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           cosign verify --key cosign.pub ${{ steps.registry_case.outputs.lowercase }}/${{ matrix.containerfile }}@"${DIGEST}" > /dev/null
         env:
@@ -159,7 +168,7 @@ jobs:
       # not cover. If any step above failed, `latest` stays on the last image
       # machines can verify. skopeo reads the login-action login.
       - name: Move latest to the signed image
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           IMAGE: ${{ steps.registry_case.outputs.lowercase }}/${{ matrix.containerfile }}
           DIGEST: ${{ steps.push.outputs.digest }}
@@ -167,7 +176,7 @@ jobs:
           skopeo copy --retry-times 3 --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:latest"
 
       - name: Echo outputs
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           PUSH_OUTPUTS: ${{ toJSON(steps.push.outputs) }}
         run: |
