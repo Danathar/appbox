@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import {
     LEGACY_SIGNATURE_PREFIX,
@@ -143,6 +145,10 @@ test('required check missing, failing, or green on the head commit at merge time
     );
     // The newest result before the merge decides: a passing re-run clears an older failure.
     assert.deepEqual(requiredCheckGaps(REQUIRED, at, [run(1, 'failure', '2026-11-20T09:00:00Z'), run(2, 'success')], []), []);
+    // Newest by time, not by id.
+    assert.deepEqual(requiredCheckGaps(REQUIRED, at, [run(2, 'success', '2026-11-20T09:00:00Z'), run(1, 'failure')], []), [
+        { context: 'test', state: 'failure' },
+    ]);
     assert.deepEqual(requiredCheckGaps(REQUIRED, at, [], [{ context: 'test', state: 'success', created_at: BEFORE }]), []);
     assert.deepEqual(requiredCheckGaps(REQUIRED, at, [run(1, 'skipped')], []), []);
 });
@@ -201,6 +207,9 @@ test('requiredFromRules keeps the earliest ruleset creation time per check', () 
         { context: 'test', since: '2026-11-10T00:00:00Z' },
         { context: 'Policy check', since: '2026-11-10T00:00:00Z' },
     ]);
+    // In either order: the later ruleset must not replace the earlier time.
+    const later = requiredFromRules(rules, { 2: '2026-11-10T00:00:00Z', 3: '2026-11-12T00:00:00Z' });
+    assert.equal(later.find((r) => r.context === 'test').since, '2026-11-10T00:00:00Z');
     assert.throws(() => requiredFromRules(rules, {}), /no creation time/);
 });
 
@@ -356,4 +365,91 @@ test('main with --floor does not fetch details for pull requests before the floo
     assert.equal(main(['--repo', REPO, '--since', '2026-10-07', '--floor', FLOOR], { gh, ...io }), 0);
     assert.ok(!calls.some((c) => c.includes('/pulls/13/')));
     assert.match(out.join(''), /The audit floor cut the window/);
+});
+
+/** main() on one agent pull request, with `answer` free to replace any page of any list. */
+function runPaged(answer, argv = []) {
+    const base = fakeGh({
+        prs: [pr()],
+        rules: testRules,
+        rulesets: { 9: '2026-11-10T00:00:00Z' },
+        perPr: { 7: { sha: HEAD, ...details() } },
+    });
+    const gh = (args) => answer(args[1] ?? '', Number(/[?&]page=(\d+)/.exec(args[1] ?? '')?.[1])) ?? base.gh(args);
+    const out = [];
+    const err = [];
+    const files = {};
+    const code = main(['--repo', REPO, '--since', '2026-11-01', ...argv], {
+        gh,
+        write: (path, text) => { files[path] = text; },
+        stdout: { write: (s) => out.push(s) },
+        stderr: { write: (s) => err.push(s) },
+    });
+    return { code, out: out.join(''), err: err.join(''), files, calls: base.calls };
+}
+
+test('a finding on the second page of a list is still found', () => {
+    const noise = Array.from({ length: 100 }, () => ({ event: 'subscribed', created_at: '2026-11-19T00:00:00Z' }));
+    const held = [{ event: 'labeled', label: { name: 'hold' }, created_at: '2026-11-19T00:00:00Z' }];
+    const r = runPaged((path, page) => (path.includes('/issues/7/events') ? [noise, held][page - 1] : undefined));
+    assert.equal(r.code, 1);
+    assert.match(r.out, /\| hold: merged while labeled `hold` \|/);
+    assert.match(r.out, /1 finding\(s\) in 1 pull request\(s\)\./);
+});
+
+test('a list GitHub cuts off, or an answer that is not a list, stops the audit', () => {
+    // GET /pulls/{n}/commits ends at 250, so an unsigned commit after that is never seen.
+    const commits = (n) => Array.from({ length: n }, () => commit('1111111aaaa', SIGNED));
+    const at = (pages) => (path, page) => (path.includes('/pulls/7/commits') ? commits(pages[page - 1]) : undefined);
+    const full = runPaged(at([100, 100, 50]));
+    assert.equal(full.code, 2);
+    assert.match(full.err, /reached 250 items; it cannot be audited in full/);
+    assert.equal(runPaged(at([100, 100, 49])).code, 0);
+
+    const odd = runPaged((path) => (path.includes('/statuses') ? { message: 'Server Error' } : undefined));
+    assert.equal(odd.code, 2);
+    assert.match(odd.err, /unexpected response from repos\/.*\/statuses/);
+});
+
+test('the audit asks for merged pull requests with the fields it judges', () => {
+    const list = runPaged(() => undefined).calls[0];
+    assert.match(list, new RegExp(`^pr list --repo ${REPO} --state merged --limit 500 --search merged:>=2026-11-01 --json `));
+    const fields = list.split(' ').at(-1).split(',');
+    for (const field of ['number', 'author', 'body', 'mergedAt', 'headRefOid']) assert.ok(fields.includes(field), field);
+});
+
+test('--output writes the report to the file and prints nothing', () => {
+    const r = runPaged(() => undefined, ['--output', 'report.md']);
+    assert.equal(r.code, 0);
+    assert.equal(r.out, '');
+    assert.match(r.files['report.md'], /\| \[#7\]\(.*\) .* \| ok \|/);
+});
+
+test('a pull request no agent wrote is counted but gets no row', () => {
+    const renovate = pr({ number: 8, author: { login: 'app/renovate', is_bot: true }, body: 'deps' });
+    const report = buildReport({ prs: [pr(), renovate], required: REQUIRED, details: { 7: details() } }, '2026-11-01');
+    assert.deepEqual(report.rows.map((r) => r.number), [7]);
+    assert.equal(report.total, 2);
+});
+
+test('only a matching fence closes a code block', () => {
+    assert.equal(findSignature('```\nexample\n```\n' + SIG), SIG);
+    for (const [name, inner] of [['shorter', '```'], ['other character', '~~~~'], ['info string', '````sh']]) {
+        assert.equal(findSignature(`\`\`\`\`\n${inner}\n${SIG}`), null, name);
+    }
+});
+
+test('parseArgs refuses a missing value and a repo that is not owner/name', () => {
+    assert.throws(() => parseArgs(['--repo', REPO, '--since']), /--since needs a value/);
+    assert.throws(() => parseArgs(['--repo', REPO]), /--since must be a real date/);
+    for (const repo of ['appbox', `${REPO}/pulls`, `x ${REPO}`]) {
+        assert.throws(() => parseArgs(['--repo', repo, '--since', '2026-11-01']), /--repo owner\/name/, repo);
+    }
+});
+
+test('run as a command, the script does the audit and hands back its exit code', () => {
+    const script = fileURLToPath(new URL('../ai-audit-report.mjs', import.meta.url));
+    const r = spawnSync(process.execPath, [script, '--since', '2026-11-01'], { encoding: 'utf8' });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /^ai-audit-report: --repo owner\/name is required/);
 });
