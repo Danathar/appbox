@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { arithmeticNames, checkCommand, isSecretPath, leavesCheckout, machineScript, OWNER_ENV, sessionState, tokenize } from '../guard-bash.mjs';
-import { OverBudget, startBudget } from '../shell-reader.mjs';
+import { arithmeticAsText, OverBudget, startBudget } from '../shell-reader.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -2490,4 +2490,16 @@ test('settings allow git branch only in the exact forms that list branches', () 
     ]);
     assert.ok(!settings.permissions.allow.some((rule) => /^Bash\(git branch.*:\*\)$/.test(rule)),
         'a wildcard git branch rule is back');
+});
+
+// A quote inside `(( ))` hides a `)`, so the `#` after it is still arithmetic,
+// not a comment, and is blanked. One after the closing `))` is left alone.
+test('quoted text inside (( )) does not end the arithmetic', () => {
+    for (const [input, expected] of [
+        ['(( a["x))"] # b )) # c', '(( a["x))"]   b )) # c'],
+        // a backslash escapes a double quote, so the string goes on
+        ['(( a["\\"))"] # b )) # c', '(( a["\\"))"]   b )) # c'],
+        // but not a single one, so the string ends there
+        ["(( a['\\'] # b )) # c", "(( a['\\']   b )) # c"],
+    ]) assert.equal(arithmeticAsText(input), expected, input);
 });
