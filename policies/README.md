@@ -48,8 +48,9 @@ For every `.github/workflows/*.yml`:
   (`github['event']['pull_request']['head']['sha']`) normalized first. It runs with a write token, so checking
   out or running fork code there hands that token to the fork.
 - **No event text in `run:`.** Expressions such as
-  `${{ github.event.issue.title }}`, `github.head_ref` or `inputs.*` inside a
-  `run:` script are rejected; pass them through `env:` and read `"$VAR"`.
+  `${{ github.event.issue.title }}`, `github.head_ref`, `github.ref`,
+  `toJSON(github.event)` or `inputs.*` inside a `run:` script are rejected, also
+  inside a function such as `format()` or over several lines; pass them through `env:` and read `"$VAR"`.
   Numbers, SHAs and the repository name are allowed
   (`forbiddenRunExpressions`).
 
