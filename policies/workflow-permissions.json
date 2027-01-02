@@ -5,12 +5,7 @@
         ".github/workflows/*.yaml"
     ],
     "requireTopLevelPermissions": true,
-    "jobPermissionsSuffice": [
-        {
-            "file": ".github/workflows/build-appbox.yml",
-            "reason": "Predates the policy and has no top-level permissions block. Its one job declares contents: read, packages: write, id-token: write, so the token is already scoped. Accepted only while every job in the file declares its own permissions; adding top-level permissions: {} is a Tier 2 follow-up (docs/TODO.md style), after which this entry should be removed."
-        }
-    ],
+    "jobPermissionsSuffice": [],
     "trustedActionOwners": [],
     "pinPattern": "^[0-9a-f]{40}$",
     "requireVersionComment": true,

@@ -223,11 +223,26 @@ test('workflows: job-level write is allowed', () => {
     assert.deepEqual(wf(GOOD_WF.replace('      contents: read', '      contents: read\n      issues: write')), []);
 });
 
-test('workflows: the build-appbox exception holds only while every job declares permissions', () => {
+// No workflow uses the exception today; these two tests switch it on.
+const withException = (workflow) => ({
+    '.github/workflows/build-appbox.yml': workflow,
+    'policies/workflow-permissions.json': JSON.stringify({
+        ...JSON.parse(read('policies/workflow-permissions.json')),
+        jobPermissionsSuffice: [{ file: '.github/workflows/build-appbox.yml', reason: 'test' }],
+    }),
+});
+
+test('workflows: the image build token can only read code and write packages', () => {
     const build = read('.github/workflows/build-appbox.yml');
-    assert.ok(!/^permissions\s*:/m.test(build), 'build-appbox.yml gained top-level permissions; drop the exception');
+    assert.match(build, /^permissions: \{\}$/m);
+    assert.match(build, /^    permissions:\n      contents: read\n      packages: write\n    strategy:$/m);
+    assert.match(build, /uses: actions\/checkout@.*\n        with:\n          persist-credentials: false\n/);
+});
+
+test('workflows: the build-appbox exception holds only while every job declares permissions', () => {
+    const build = read('.github/workflows/build-appbox.yml').replace('permissions: {}\n', '');
     const extra = build + '\n  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n';
-    const vs = run({ '.github/workflows/build-appbox.yml': extra });
+    const vs = run(withException(extra));
     assert.ok(has(vs, /job "extra" has no "permissions:"/), vs.join('\n'));
 });
 
@@ -376,7 +391,7 @@ test('workflows: a .yaml file is checked like a .yml file', () => {
 });
 
 test('workflows: the build-appbox exception does not cover a file without jobs', () => {
-    const vs = run({ '.github/workflows/build-appbox.yml': 'name: empty\non:\n  push:\n' });
+    const vs = run(withException('name: empty\non:\n  push:\n'));
     assert.ok(has(vs, /listed in jobPermissionsSuffice but has no jobs/), vs.join('\n'));
 });
 

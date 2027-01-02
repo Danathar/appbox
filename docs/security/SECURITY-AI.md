@@ -360,9 +360,7 @@ any write command that names another repository.
 Enforced by `policies/workflow-permissions.json`:
 
 - Every workflow has a top-level `permissions: {}` (or read-only) block, and
-  each job asks only for what it needs. `build-appbox.yml` is the one
-  documented exception (job-level permissions only), held to "every job
-  declares permissions" until it gets a top-level block.
+  each job asks only for what it needs.
 - Every action is pinned to a full commit SHA with the tag in a comment.
 - `pull_request_target` workflows never check out or run the pull request
   head.

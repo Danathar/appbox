@@ -33,13 +33,9 @@ For every `.github/workflows/*.yml`:
 - **Top-level `permissions:`** is present and grants no write: `{}`,
   `read-all` or `<scope>: read` only. Write scopes go on the job that needs
   them. Without a top-level block the token gets the repository default.
-- **One exception, `build-appbox.yml`.** It predates this policy and has no
-  top-level block; its only job declares `contents: read`,
-  `packages: write`, `id-token: write`. `jobPermissionsSuffice` accepts that
-  only while every job in the file declares its own `permissions:`, so a new
-  job without one fails. The fix (add `permissions: {}` at the top) is a
-  Tier 2 change to the build workflow; once it lands, remove the entry. The
-  floor allows no other file in this list.
+- **No exceptions today.** `jobPermissionsSuffice` can excuse a file from the
+  top-level block while every job in it declares its own `permissions:`. The
+  list is empty, and the floor allows only `build-appbox.yml` in it.
 - **Every `uses:` is pinned** to a 40-character commit SHA with the tag in a
   trailing comment (`uses: actions/checkout@<sha> # v7.0.1`), including
   `actions/*`. Local `./` and `docker://` references are skipped.
