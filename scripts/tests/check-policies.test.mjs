@@ -316,6 +316,9 @@ test('workflows: attacker-controlled expressions in run: fail, env: use passes',
         "github.event['pull_request']['title']",
         'GITHUB.EVENT.ISSUE.BODY',
         'github.head_ref',
+        "github[ 'head_ref' ]",
+        // a } outside a single-quoted string, with no second } after it
+        'format("{0}", github.event.issue.title)',
         'inputs.text',
     ]) {
         const vs = wf(GOOD_WF.replace('run: echo hi', `run: echo "\${{ ${e} }}"`));
